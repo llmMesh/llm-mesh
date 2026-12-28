@@ -10,7 +10,7 @@ description: What the app is telling you, and what to do about it.
 3. **Is it the same network?** Send the invitation again and join with it. Nothing breaks if your friend had already joined.
 4. **Does a firewall ask about `llm_mesh.exe`?** Allow it, for outgoing connections as well.
 
-*Your routers don't let these two machines connect* means that neither a direct link nor a relay worked. Another internet connection on one side, even a phone's hotspot, usually helps.
+*Your routers don't let these two machines connect* means that no direct link could be made between the two, and there is no detour for requests. What can help, on either side: turn on **Ask the router to open a port** in Settings, allow UPnP in the router, or use another internet connection.
 
 ## My engine isn't found
 

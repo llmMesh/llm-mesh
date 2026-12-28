@@ -6,7 +6,7 @@ description: Who can read what, what strangers can see, and what friends can do.
 ## Who can read your requests
 
 - **The machine that answers can read the request and the answer.** Its owner could too. That is true of any model you don't run yourself.
-- **Nobody on the way can.** Machines talk over encrypted connections, and that includes traffic through a relay.
+- **Nobody on the way can.** Requests and answers go straight from one machine to the other, over an encrypted connection.
 - If your own computer has the model, the request doesn't leave it, unless you turn on *Let other machines help when this one is busy*.
 - When a machine fails before it starts answering, the request may go to a second and a third one. Activity shows which ones got it.
 

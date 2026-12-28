@@ -27,8 +27,11 @@ Machines that have met remember each other's addresses and call directly the nex
 Most home routers block calls from outside. The app tries, in this order of preference:
 
 1. a direct connection, on the home network or through a port that the router opened;
-2. a **hole punch**: both sides call at the same moment, arranged through a public relay;
-3. the relay itself, which passes on encrypted traffic it can't read.
+2. a **hole punch**: both sides call at the same moment, so that each router takes the other's call for an answer.
+
+The two sides have to agree on that moment before they can talk. For this they use a **relay**: one of the many public IPFS computers that lend a little of their connection to introduce others. We don't run any. Such a relay usually passes on no more than 128 KiB or two minutes of encrypted traffic, and is dropped as soon as the direct link is there.
+
+**Requests and answers never go through a relay.** If the hole punch fails, the two machines can't use each other's models, and the app says so. This mostly happens when both sides are behind strict routers, as in some companies and on some mobile networks.
 
 ## What travels
 
