@@ -30,6 +30,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $zip = "llm-mesh-$env:TAG-windows-x64.zip"
           Compress-Archive -Path target/release/llm_mesh.exe, licenses.txt -DestinationPath $zip
-          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip" | Set-Content "$zip.sha256"
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip`n" | Set-Content "$zip.sha256" -NoNewline
           gh release create $env:TAG $zip "$zip.sha256" --draft --generate-notes --title $env:TAG --verify-tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
