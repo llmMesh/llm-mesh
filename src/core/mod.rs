@@ -1,0 +1,600 @@
+//! The app core: one background thread that owns all state, takes commands from the UI,
+//! keeps the user's engines, the settings and the networks, and publishes snapshots for the UI to
+//! render.
+
+mod activity;
+mod engines;
+mod machines;
+mod network;
+pub mod state;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use mesh_net::wire::{PeerModel, PeerStatus};
+
+use crate::config::Config;
+use crate::engines::{EngineControl, EngineId, News};
+use crate::network::life::{NodeControl, NodeNews, NodeSink};
+use crate::proxy::{
+    self, Endpoint, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews, ServingCell, Sink,
+    Standing,
+};
+use activity::Requests;
+pub use engines::AtWork;
+use engines::Engines;
+use network::Networks;
+use state::{
+    Command, EndpointState, Notice, Settings, SettingsError, SettingsField, Snapshot, TimeOfDay,
+    port_sentence,
+};
+
+const MIN_PORT: u16 = 1024;
+
+pub struct CoreDeps {
+    pub config_path: PathBuf,
+    /// `None` = first run.
+    pub config: Option<Config>,
+    /// Where an unusable config file was moved to at launch.
+    pub config_set_aside: Option<PathBuf>,
+    /// Values shown on first run.
+    pub defaults: Config,
+    /// Opens the port that clients use.
+    pub endpoint: Arc<dyn Endpoint>,
+    /// Follows the engines that the user uses, and looks for others.
+    pub engines: Arc<dyn EngineControl>,
+    /// Where that one reads which engines have something to do.
+    pub at_work: AtWork,
+    /// The file with the keys of engines. Read at once, and written when they change.
+    pub keys_path: PathBuf,
+    /// Where the endpoint reads which engines there are.
+    pub serving: ServingCell,
+    /// What members of the networks are told of this machine.
+    pub own: OwnStatus,
+    /// Where the endpoint reads whether requests may leave this machine when it is busy.
+    pub may_leave: MayLeave,
+    /// Where the endpoint reads who can be asked.
+    pub members: MembersCell,
+    /// The file with the networks. Read at once, and written when they change.
+    pub networks_path: PathBuf,
+    /// Runs the node while there is a network.
+    pub node: Arc<dyn NodeControl>,
+    /// The local time of day. Read when a request arrives; must not block.
+    pub clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
+    /// How often what changes with time alone is looked at.
+    pub tick: Duration,
+    /// How long quitting waits for the core to stop the endpoint and the node.
+    pub shutdown_timeout: Duration,
+}
+
+/// What arrives on the core's inbox.
+enum Msg {
+    Command(Command),
+    /// From the proxy, about a generation request.
+    Request(proxy::Event),
+    /// From who follows the engines.
+    Engines(News),
+    /// From the network thread, about the node.
+    Node(NodeNews),
+    /// From the proxy, about a member.
+    Peer(PeerNews),
+}
+
+/// The core's message queue, before the core exists. What is sent to it waits for `spawn`.
+pub struct Inbox {
+    messages: mpsc::Sender<Msg>,
+    received: mpsc::Receiver<Msg>,
+    /// Is given what its sinks are given, for a test that looks at all of it.
+    #[cfg(test)]
+    watch: Option<Watch>,
+}
+
+#[cfg(test)]
+pub type Watch = Arc<dyn Fn(&dyn std::fmt::Debug) + Send + Sync>;
+
+pub fn inbox() -> Inbox {
+    let (messages, received) = mpsc::channel();
+    Inbox {
+        messages,
+        received,
+        #[cfg(test)]
+        watch: None,
+    }
+}
+
+#[cfg(test)]
+impl Inbox {
+    pub fn watched(watch: Watch) -> Self {
+        Self { watch: Some(watch), ..inbox() }
+    }
+}
+
+impl Inbox {
+    /// Where the proxy reports what becomes of requests. Never blocks, and does nothing once
+    /// the core has ended.
+    pub fn request_sink(&self) -> Sink {
+        self.sink(Msg::Request)
+    }
+
+    /// Where what engines say is told. The same holds for it.
+    pub fn engine_sink(&self) -> crate::engines::NewsSink {
+        self.sink(Msg::Engines)
+    }
+
+    /// Where the network thread tells what happens to the node. The same holds for it.
+    pub fn node_sink(&self) -> NodeSink {
+        self.sink(Msg::Node)
+    }
+
+    /// Where the proxy tells what members say. The same holds for it.
+    pub fn news_sink(&self) -> NewsSink {
+        self.sink(Msg::Peer)
+    }
+
+    fn sink<T: std::fmt::Debug + 'static>(
+        &self,
+        as_message: fn(T) -> Msg,
+    ) -> Arc<dyn Fn(T) + Send + Sync> {
+        let messages = self.messages.clone();
+        #[cfg(test)]
+        let watch = self.watch.clone();
+        Arc::new(move |told| {
+            #[cfg(test)]
+            if let Some(watch) = &watch {
+                watch(&told);
+            }
+            drop(messages.send(as_message(told)));
+        })
+    }
+}
+
+/// The UI's end of the core. Dropping it shuts the core down, same as `shutdown`.
+pub struct CoreHandle {
+    /// Puts a command on the core's inbox.
+    commands: Box<dyn Fn(Command) + Send + Sync>,
+    latest: Arc<Mutex<Arc<Snapshot>>>,
+    /// Disconnects when the core thread has ended, however it ended.
+    ended: mpsc::Receiver<()>,
+    shutdown_timeout: Duration,
+}
+
+/// Starts the core thread and returns at once. The receiver gets every published snapshot,
+/// starting with one made before any engine was asked or the node was started.
+pub fn spawn(deps: CoreDeps, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc<Snapshot>>) {
+    let Inbox { messages, received, .. } = inbox;
+    let (updates, receiver) = unbounded();
+    let tick = deps.tick;
+    let shutdown_timeout = deps.shutdown_timeout;
+    let core = Core::new(deps, updates);
+    let latest = core.latest.clone();
+    let (running, ended) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("core".into())
+        .spawn(move || {
+            let _running: mpsc::Sender<()> = running; // dropped last, once the core is gone
+            core.run(received, tick);
+        })
+        .expect("the system can start a thread");
+    // Fails only if the core has already shut down, when there is nothing left to do.
+    let commands = Box::new(move |cmd| drop(messages.send(Msg::Command(cmd))));
+    (CoreHandle { commands, latest, ended, shutdown_timeout }, receiver)
+}
+
+impl CoreHandle {
+    pub fn send(&self, cmd: Command) {
+        (self.commands)(cmd);
+    }
+
+    pub fn latest(&self) -> Arc<Snapshot> {
+        self.latest.lock().unwrap().clone()
+    }
+
+    /// Returns once the endpoint and the node are stopped and the core thread has ended, or when
+    /// that takes longer than the shutdown timeout.
+    pub fn shutdown(self) {
+        drop(self);
+    }
+}
+
+#[cfg(test)]
+impl CoreHandle {
+    /// A handle on no core: `snapshot` is the latest one, and the receiver gets what is sent.
+    pub fn recording(snapshot: Snapshot) -> (Self, mpsc::Receiver<Command>) {
+        let (commands, sent) = mpsc::channel();
+        let commands = Box::new(move |cmd| drop(commands.send(cmd)));
+        let latest = Arc::new(Mutex::new(Arc::new(snapshot)));
+        let core = Self {
+            commands,
+            latest,
+            ended: mpsc::channel().1, // already disconnected
+            shutdown_timeout: Duration::ZERO,
+        };
+        (core, sent)
+    }
+}
+
+impl Drop for CoreHandle {
+    fn drop(&mut self) {
+        self.send(Command::Shutdown);
+        if self.ended.recv_timeout(self.shutdown_timeout) == Err(RecvTimeoutError::Timeout) {
+            eprintln!("core: still busy after {:?}, quitting anyway", self.shutdown_timeout);
+        }
+    }
+}
+
+struct Core {
+    config_path: PathBuf,
+    config_set_aside: Option<PathBuf>,
+    /// The last write of the config file failed.
+    save_failed: bool,
+    config: Config,
+    first_run: bool,
+    endpoint: Arc<dyn Endpoint>,
+    /// `Listening` is always on the saved port.
+    endpoint_state: EndpointState,
+    requests: Requests,
+    engines: Engines,
+    networks: Networks,
+    node: Arc<dyn NodeControl>,
+    serving: ServingCell,
+    own: OwnStatus,
+    may_leave: MayLeave,
+    clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
+    settings_error: Option<SettingsError>,
+    /// How many saves were rejected since the launch.
+    rejected_saves: u32,
+    latest: Arc<Mutex<Arc<Snapshot>>>,
+    updates: UnboundedSender<Arc<Snapshot>>,
+}
+
+impl Core {
+    fn new(deps: CoreDeps, updates: UnboundedSender<Arc<Snapshot>>) -> Self {
+        let first_run = deps.config.is_none();
+        let mut config = deps.config.unwrap_or(deps.defaults);
+        deps.may_leave.set(config.overflow);
+        let port = config.port;
+        let endpoint_state = match deps.endpoint.open(port) {
+            Ok(serve) => {
+                serve();
+                EndpointState::Listening { port }
+            }
+            Err(reason) => EndpointState::Unavailable { port, reason },
+        };
+        let engines = Engines::new(
+            &config.engines,
+            deps.keys_path,
+            port,
+            deps.engines,
+            deps.serving.clone(),
+            deps.at_work,
+        );
+        config.engines = engines.saved(); // without what cannot be used
+        let networks = Networks::new(
+            deps.networks_path,
+            deps.node.clone(),
+            deps.members,
+            config.port_mapping,
+            &config.display_name,
+            !first_run,
+        );
+        let first = Arc::new(Snapshot {
+            first_run,
+            endpoint: endpoint_state.clone(),
+            engines: engines.entries(),
+            found: Vec::new(),
+            adding_engine: false,
+            engine_error: None,
+            settings: settings_of(&config),
+            settings_error: None,
+            rejected_saves: 0,
+            notices: notices(None, &deps.config_set_aside)
+                .chain(engines.notices())
+                .chain(networks.notices())
+                .collect(),
+            activity: Default::default(),
+            network: networks.view(config.sharing, Instant::now()),
+        });
+        let _ = updates.unbounded_send(first.clone());
+        Self {
+            config_path: deps.config_path,
+            config_set_aside: deps.config_set_aside,
+            save_failed: false,
+            config,
+            first_run,
+            endpoint: deps.endpoint,
+            endpoint_state,
+            requests: Requests::default(),
+            engines,
+            networks,
+            node: deps.node,
+            serving: deps.serving,
+            own: deps.own,
+            may_leave: deps.may_leave,
+            clock: deps.clock,
+            settings_error: None,
+            rejected_saves: 0,
+            latest: Arc::new(Mutex::new(first)),
+            updates,
+        }
+    }
+
+    /// The loop: handles messages as they come, and looks at the time every `tick` however many
+    /// there are. Progress of a request is published with the tick, everything else at once.
+    fn run(mut self, inbox: mpsc::Receiver<Msg>, tick: Duration) {
+        self.engines.begin();
+        if !self.first_run {
+            self.networks.turn_on();
+        }
+        self.publish();
+        let mut next_tick = Instant::now() + tick;
+        loop {
+            let mut publish = true;
+            match inbox.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
+                Ok(Msg::Command(Command::Shutdown)) => return self.shut_down(),
+                Ok(Msg::Command(cmd)) => self.handle(cmd),
+                Ok(Msg::Request(event)) => {
+                    publish = !matches!(event.kind, proxy::EventKind::Progress { .. });
+                    let name_of = |peer| self.networks.name_of(peer);
+                    self.requests.apply(event, || (self.clock)(), name_of);
+                }
+                Ok(Msg::Engines(news)) => {
+                    self.engines.hear(news);
+                    self.keep_engines();
+                }
+                Ok(Msg::Node(news)) => self.networks.node_said(news, Instant::now()),
+                Ok(Msg::Peer(news)) => self.networks.member_said(news),
+                Err(RecvTimeoutError::Timeout) => {}
+                // Cannot happen: the handle has a sender, and says `Shutdown` before it goes.
+                Err(RecvTimeoutError::Disconnected) => return self.shut_down(),
+            }
+            if Instant::now() >= next_tick {
+                self.engines.wait_no_longer(Instant::now());
+                self.keep_engines();
+                next_tick = Instant::now() + tick;
+                publish = true;
+            }
+            if publish {
+                self.publish();
+            }
+        }
+    }
+
+    /// The endpoint first: with it every request ends, those of members included.
+    fn shut_down(self) {
+        self.endpoint.stop();
+        self.node.stop();
+    }
+
+    fn reject_save(&mut self, error: SettingsError) {
+        self.settings_error = Some(error);
+        self.rejected_saves += 1;
+    }
+
+    fn handle(&mut self, cmd: Command) {
+        match cmd {
+            Command::CompleteFirstRun { display_name } => self.complete_first_run(&display_name),
+            Command::UseEngine { address } => {
+                self.change_engines(|engines| engines.use_found(&address));
+            }
+            Command::AddEngine { address, key } => self.change_engines(|engines| {
+                engines.add(address.reveal(), key.reveal());
+            }),
+            Command::RemoveEngine { id } => self.change_engines(|engines| engines.remove(id)),
+            Command::SetEngineKey { id, key } => {
+                self.change_engines(|engines| engines.set_key(id, key.reveal()));
+            }
+            Command::ShowEngines(is_shown) => self.engines.show(is_shown),
+            Command::ClearEngineError => self.engines.clear_error(),
+            Command::CancelAddingEngine => self.engines.cancel_adding(),
+            Command::SaveSettings(settings) => self.save_settings(settings),
+            Command::ClearSettingsError => self.settings_error = None,
+            Command::CreateNetwork { name } => self.networks.create(&name),
+            Command::JoinNetwork { name, text } => self.networks.join(&name, &text),
+            Command::LeaveNetwork { id } => self.networks.leave(id, Instant::now()),
+            Command::ChooseNetwork { id } => self.networks.choose(id),
+            Command::ShowInvitation { id } => self.networks.invite_to(id),
+            Command::CloseInvitation => self.networks.close_invitation(),
+            Command::ClearJoinError => self.networks.clear_join_error(),
+            Command::SetSharing(sharing) => {
+                self.config.sharing = sharing;
+                self.save();
+            }
+            Command::RetryNetwork => self.networks.retry(Instant::now()),
+            Command::Shutdown => unreachable!("the loop ends on Shutdown"),
+        }
+    }
+
+    /// Not during first run: there is no settings file yet to keep them in.
+    fn change_engines(&mut self, change: impl FnOnce(&mut Engines)) {
+        if !self.first_run {
+            change(&mut self.engines);
+            self.keep_engines();
+        }
+    }
+
+    /// Writes the engines into the settings, if they are not there as they are now.
+    fn keep_engines(&mut self) {
+        let engines = self.engines.saved();
+        if self.config.engines != engines {
+            self.config.engines = engines;
+            self.save();
+        }
+    }
+
+    fn complete_first_run(&mut self, display_name: &str) {
+        let name = display_name.trim();
+        if !self.first_run || name.is_empty() {
+            return;
+        }
+        self.config.display_name = name.into();
+        self.networks.set_own_name(name);
+        self.first_run = false;
+        self.save();
+        self.networks.turn_on();
+    }
+
+    /// Rejects `new` or applies it.
+    fn save_settings(&mut self, new: Settings) {
+        match validate(&new).and_then(|()| self.listener_for(&new)) {
+            Ok(listener) => {
+                self.apply_settings(new, listener);
+                self.settings_error = None;
+            }
+            Err(error) => self.reject_save(error),
+        }
+    }
+
+    /// Opens the port of `new`, to be served on once `new` is applied. `None` if it is the
+    /// one being served, or if it is the saved one and still cannot be opened: that is no
+    /// reason to reject the rest.
+    fn listener_for(&mut self, new: &Settings) -> Result<Option<Opened>, SettingsError> {
+        let port = new.port;
+        if self.endpoint_state == (EndpointState::Listening { port }) {
+            return Ok(None);
+        }
+        match self.endpoint.open(port) {
+            Ok(listener) => Ok(Some(listener)),
+            Err(reason) if port == self.config.port => {
+                self.endpoint_state = EndpointState::Unavailable { port, reason };
+                Ok(None)
+            }
+            Err(reason) => {
+                let message = port_sentence(port, reason);
+                Err(SettingsError { field: SettingsField::Port, message })
+            }
+        }
+    }
+
+    /// Takes over and saves `new`, and serves on `listener`, which is on its port.
+    fn apply_settings(&mut self, new: Settings, listener: Option<Opened>) {
+        if let Some(serve) = listener {
+            serve();
+            self.endpoint_state = EndpointState::Listening { port: new.port };
+        }
+        self.config.display_name = new.display_name.trim().into();
+        self.config.port = new.port;
+        self.engines.set_own_port(new.port);
+        self.config.port_mapping = new.port_mapping;
+        self.config.overflow = new.overflow;
+        self.may_leave.set(new.overflow);
+        self.save();
+        self.networks.set_own_name(&self.config.display_name);
+        self.networks.set_port_mapping(self.config.port_mapping);
+    }
+
+    /// Writes the config file. After a failure, which is noticed, the change stays in memory.
+    /// Writes nothing during first run, because an existing file means first run is over.
+    fn save(&mut self) {
+        if self.first_run {
+            return;
+        }
+        let saved = self
+            .config
+            .save_to(&self.config_path)
+            .inspect_err(|e| eprintln!("core: cannot save {}: {e}", self.config_path.display()));
+        self.save_failed = saved.is_err();
+    }
+
+    /// Reads no disk: it runs after every message, and a drive can stop answering.
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            first_run: self.first_run,
+            endpoint: self.endpoint_state.clone(),
+            engines: self.engines.entries(),
+            found: self.engines.found(),
+            adding_engine: self.engines.is_adding(),
+            engine_error: self.engines.error(),
+            settings: settings_of(&self.config),
+            settings_error: self.settings_error.clone(),
+            rejected_saves: self.rejected_saves,
+            notices: notices(
+                self.save_failed.then_some(&self.config_path),
+                &self.config_set_aside,
+            )
+            .chain(self.engines.notices())
+            .chain(self.networks.notices())
+            .collect(),
+            activity: self.requests.activity(),
+            network: self.networks.view(self.config.sharing, Instant::now()),
+        }
+    }
+
+    /// What members are told: nothing about the networks this machine is in.
+    fn own_status(&self) -> PeerStatus {
+        let activity = self.requests.activity();
+        PeerStatus {
+            name: self.config.display_name.clone(),
+            sharing: self.config.sharing,
+            models: if self.config.sharing { self.offered() } else { Vec::new() },
+            running: activity.engine_running,
+            waiting: activity.engine_waiting,
+        }
+    }
+
+    /// Each model that members can ask for, with the figures of the engine that would answer.
+    fn offered(&self) -> Vec<PeerModel> {
+        let standing = |engine: EngineId| match self.requests.at(engine) {
+            (0, 0) => Standing::Free,
+            _ => Standing::Busy,
+        };
+        let models = proxy::offered(&self.serving.get(), &standing).into_iter().map(|own| {
+            let (running, waiting) = self.requests.at(own.engine);
+            let tokens_per_sec = self.requests.average_of(&own.name);
+            PeerModel { name: own.name, running, waiting, tokens_per_sec }
+        });
+        models.collect()
+    }
+
+    /// Publishes the current state, to members, to who follows the engines and to the UI, if it
+    /// differs from the last published one.
+    fn publish(&self) {
+        self.engines.set_at_work(|engine| self.requests.at(engine) != (0, 0));
+        self.own.set(self.own_status());
+        let snapshot = self.snapshot();
+        let mut latest = self.latest.lock().unwrap();
+        if **latest == snapshot {
+            return;
+        }
+        *latest = Arc::new(snapshot);
+        // Fails only when the UI is gone, which is not an error.
+        let _ = self.updates.unbounded_send(latest.clone());
+    }
+}
+
+/// Checks what can be told without opening the port.
+fn validate(new: &Settings) -> Result<(), SettingsError> {
+    let reject = |field, message: &str| Err(SettingsError { field, message: message.into() });
+    if new.display_name.trim().is_empty() {
+        return reject(SettingsField::DisplayName, "Enter a display name");
+    }
+    if new.port < MIN_PORT {
+        return reject(SettingsField::Port, "Enter a port between 1024 and 65535");
+    }
+    Ok(())
+}
+
+/// What to tell the user about the config file: where it could not be written, and where the
+/// unusable one found at launch is.
+fn notices(
+    not_saved: Option<&PathBuf>,
+    set_aside: &Option<PathBuf>,
+) -> impl Iterator<Item = Notice> + use<> {
+    let not_saved = not_saved.map(|path| Notice::SettingsNotSaved { path: path.clone() });
+    let set_aside =
+        set_aside.as_ref().map(|path| Notice::SettingsSetAside { kept_as: path.clone() });
+    not_saved.into_iter().chain(set_aside)
+}
+
+fn settings_of(config: &Config) -> Settings {
+    Settings {
+        display_name: config.display_name.clone(),
+        port: config.port,
+        port_mapping: config.port_mapping,
+        overflow: config.overflow,
+    }
+}

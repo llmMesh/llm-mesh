@@ -1,0 +1,110 @@
+---
+title: LLM Mesh
+description: Share the AI models on your computers with friends, with no server in between.
+head:
+  - tag: title
+    content: LLM Mesh, your friends’ models on your own computer
+template: splash
+editUrl: false
+hero:
+  title: Your friends’ models, on your own computer
+  tagline: LLM Mesh joins the computers of a few people into one small private network. Whoever has a model loaded can answer for the others, through one address on your own machine.
+  actions:
+    - text: Get started
+      link: /llm-mesh/start/getting-started/
+      icon: right-arrow
+    - text: Download for Windows
+      link: https://github.com/llmMesh/llm-mesh/releases
+      icon: external
+      variant: minimal
+---
+
+import Mesh from '../../components/Mesh.astro';
+import Shot from '../../components/Shot.astro';
+import network from '../../assets/network.png';
+import activity from '../../assets/activity.png';
+
+<Mesh />
+
+<section class="band">
+
+## See who is here, and what they can run
+
+<Shot src={network} alt="The Network page: three machines, two of them answering with Qwen3.5-2B at about 160 tokens a second" eager />
+
+</section>
+
+<section class="band">
+
+## Three steps
+
+<div class="steps3">
+<div>
+
+### Start your engine
+
+Ollama, LM Studio, llama.cpp or any server that speaks the OpenAI API. LLM Mesh finds it, and uses it once you say so.
+
+</div>
+<div>
+
+### Send an invitation
+
+Create a network and send its invitation to a friend. They paste it, and the two computers find each other.
+
+</div>
+<div>
+
+### Point your tools at one address
+
+`http://127.0.0.1:4010/v1` lists every model in your networks. Each request goes to a computer that has it loaded.
+
+</div>
+</div>
+</section>
+
+<section class="band">
+
+## What it does, and what it leaves alone
+
+<div class="facts">
+<div>
+
+### No account, no server of ours
+
+Computers find each other over the public IPFS network, then talk directly and encrypted. When routers get in the way, a public relay carries the encrypted traffic.
+
+</div>
+<div>
+
+### Your computer first
+
+If your computer has the model, it answers you itself. Your own requests go ahead of your friends'.
+
+</div>
+<div>
+
+### Friends can't change what is loaded
+
+They can use the models you have in memory. They can't load, unload or replace one, read a file or use a tool on your computer.
+
+</div>
+<div>
+
+### Conversations stay put
+
+A conversation goes back to the computer that already knows it, so the next answer starts sooner. If that computer goes away, another one takes over.
+
+</div>
+</div>
+</section>
+
+<section class="band">
+
+## Every request, accounted for
+
+Who asked, who answered, how long it took. Never what was said.
+
+<Shot src={activity} alt="The Activity page: requests from You and Chloe, all answered by this machine, with duration, speed and token count" />
+
+</section>

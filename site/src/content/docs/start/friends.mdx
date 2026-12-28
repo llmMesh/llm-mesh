@@ -1,0 +1,45 @@
+---
+title: Invite a friend
+description: Create a network, send its invitation, and see each other's computers.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+import Shot from '../../../components/Shot.astro';
+import join from '../../../assets/join.png';
+
+A network is a small group of computers that share their loaded models. You can be in up to eight.
+
+<Steps>
+
+1. On the **Network** page, press **Create** and give the network a name. Only you see this name; it goes along in the invitation as a suggestion.
+
+2. Press **Copy invitation** and send it to your friend, privately.
+
+3. Your friend presses **Join**, pastes it, and presses **Join** again.
+
+</Steps>
+
+<Shot src={join} alt="The Join a network dialog, with a field for the invitation or code and one for a name" />
+
+Keep your app open for this first meeting. It usually takes a few seconds, and sometimes up to a minute.
+
+<Aside type="caution" title="An invitation is a key">
+  Whoever has it can use the models of every machine in the network, and can read the questions that their own machine answers. It also holds your internet address, so that your friend's app can call yours directly. Send it only to people you trust.
+</Aside>
+
+## Reading the Network page
+
+| Column | What it tells |
+| --- | --- |
+| State | *Ready*, *Answering*, *No model*, or why the machine can't be reached |
+| Queue | Requests waiting at that machine |
+| Speed | Tokens a second in its latest answers |
+| Link | *Local* on your home network, *Direct* over the internet, *Relayed* through a public relay, with the delay |
+
+A relayed link works, only slower. The app keeps trying for a direct one.
+
+## Pausing and leaving
+
+- **Answer for my networks**, under your own name, stops your computer from answering friends. You can still use theirs.
+- **Leave network** is in the menu under the network's name. Without the code you can't come back, so keep it if you might.
+- **To remove somebody**, create a new network and invite the others. A code can't be taken back from someone who has it.

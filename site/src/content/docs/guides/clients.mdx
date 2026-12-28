@@ -1,0 +1,71 @@
+---
+title: Connect your tools
+description: Use every model in your networks from the programs you already have.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+Any program that can talk to an OpenAI-compatible server works. It needs three things:
+
+| Setting | Value |
+| --- | --- |
+| Base URL | `http://127.0.0.1:4010/v1` |
+| Model | a name from the Engines or Network page |
+| API key | anything; it is ignored |
+
+The copy button at the bottom left of the app copies the base URL.
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:4010/v1", api_key="none")
+
+stream = client.chat.completions.create(
+    model="qwen3.5-9b",
+    messages=[{"role": "user", "content": "Why is the sky blue?"}],
+    stream=True,
+)
+for part in stream:
+    if part.choices:
+        print(part.choices[0].delta.content or "", end="")
+```
+
+</TabItem>
+<TabItem label="JavaScript">
+
+```js
+import OpenAI from 'openai';
+
+const client = new OpenAI({ baseURL: 'http://127.0.0.1:4010/v1', apiKey: 'none' });
+
+const answer = await client.chat.completions.create({
+  model: 'qwen3.5-9b',
+  messages: [{ role: 'user', content: 'Why is the sky blue?' }],
+});
+console.log(answer.choices[0].message.content);
+```
+
+</TabItem>
+<TabItem label="curl">
+
+```sh
+curl http://127.0.0.1:4010/v1/models
+```
+
+</TabItem>
+</Tabs>
+
+Programs that speak the Anthropic Messages API can use the same address, at `/v1/messages`. The engine that answers has to support it too.
+
+## Which computer answers
+
+You don't choose, and you don't need to. If your computer has the model, it answers. Otherwise the request goes to a friend's machine that has it loaded. Capital letters in the model's name don't matter.
+
+If nobody has the model, the answer is an error `404` that lists the models you can use.
+
+<Aside>
+  The address works on your own computer only. Programs in a container or on another device can't reach `127.0.0.1` of your PC.
+</Aside>

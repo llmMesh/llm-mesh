@@ -1,0 +1,44 @@
+---
+title: Getting started
+description: From the download to a first answer.
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+import Shot from '../../../components/Shot.astro';
+import engines from '../../../assets/engines.png';
+
+You need a 64-bit Windows PC. To share a model you also need an engine that runs it, such as [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or [llama.cpp](https://github.com/ggml-org/llama.cpp). Without one, you can still use your friends' models.
+
+<Steps>
+
+1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases) and unpack the zip. There is no installer, and it needs no administrator rights. If there is no release yet, [build it yourself](/llm-mesh/internals/building/).
+
+2. **Open `llm_mesh.exe`.** Windows may say that the publisher is unknown, because the program isn't signed. *More info*, then *Run anyway*, opens it.
+
+3. **Choose a name.** This is what your friends see next to your computer.
+
+4. **Start your engine and load a model** the way you always do. LLM Mesh never starts an engine or downloads a model.
+
+5. **Open Engines and press *Use*** next to the engine it found.
+
+</Steps>
+
+<Shot src={engines} alt="The Engines page: llama.cpp in use with one loaded model, LM Studio found and not yet used" />
+
+The bottom left corner now says *Ready* and shows your address, normally `127.0.0.1:4010/v1`.
+
+## Ask something
+
+```sh
+curl http://127.0.0.1:4010/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "qwen3.5-9b", "messages": [{"role": "user", "content": "Hello!"}]}'
+```
+
+Put the name of your own model in place of `qwen3.5-9b`. The Engines page shows it, and so does `http://127.0.0.1:4010/v1/models`.
+
+<Aside type="tip">
+  Closing the window ends the app. Your friends can't use your models until you open it again.
+</Aside>
+
+Next: [invite a friend](/llm-mesh/start/friends/), or [connect the tools you use](/llm-mesh/guides/clients/).

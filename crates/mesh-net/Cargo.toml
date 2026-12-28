@@ -1,0 +1,44 @@
+[package]
+name = "mesh-net"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+# What the node spent on each thing that it asked of the DHT (`Handle::take_steps`). For mesh-probe
+# alone.
+checks = []
+# A private network on 127.0.0.1 and nodes that stay on it (`TestNet`, `Options::on_test_net`). Only
+# for the `dev-dependencies` of whoever tests with real nodes.
+test-net = []
+
+[dependencies]
+# Exactly 0.56.0: 0.57 cannot share a lock file with gpui 0.3.0.
+libp2p = { version = "=0.56.0", default-features = false, features = ["tokio", "tcp", "quic", "dns", "noise", "yamux", "kad", "identify", "relay", "dcutr", "autonat", "ping", "upnp", "request-response", "cbor", "macros", "ed25519", "rsa"] }
+# To read the system's DNS servers. The version that libp2p uses, whose types are passed to it.
+hickory-resolver = { version = "0.25.2", default-features = false, features = ["system-config", "tokio"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync", "time"] }
+# The streams between members are tokio's kind, for hyper; libp2p's are the other.
+tokio-util = { version = "0.7.20", features = ["compat"] }
+futures = "0.3.34"
+# `libp2p::request_response::Codec` is written with it.
+async-trait = "0.1.92"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+sha2 = { version = "0.11.3", default-features = false }
+getrandom = "0.4.4"
+# The version that libp2p uses. Without its defaults: nothing here needs `alloc` or its random numbers.
+chacha20poly1305 = { version = "0.10.1", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[target.'cfg(windows)'.dependencies]
+# Whether a port is free on every address. The version that libp2p uses. `all` has what Windows alone has.
+socket2 = { version = "0.6.7", features = ["all"] }
+
+[dev-dependencies]
+# Itself, for `tests/`, which sees the crate as others do. This way no command has to name the
+# feature for those tests to run, and no build without tests has it.
+mesh-net = { path = ".", features = ["test-net"] }
+tokio = { version = "1.55.0", features = ["io-util", "test-util"] }
+tempfile = "3.27.0"

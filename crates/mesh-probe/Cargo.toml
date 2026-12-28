@@ -1,0 +1,22 @@
+[package]
+name = "mesh-probe"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+mesh-net = { path = "../mesh-net", features = ["checks"] }
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+http-body-util = "0.1.5"
+serde = "1.0.230"
+# `raw_value` to find a field without building the rest, which comes from another machine.
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+# `signal` for Ctrl+C.
+tokio = { version = "1.55.0", features = ["macros", "rt", "signal", "sync", "time"] }
+
+[dev-dependencies]
+# A private network on 127.0.0.1. Never in the program itself.
+mesh-net = { path = "../mesh-net", features = ["test-net"] }
+tokio = { version = "1.55.0", features = ["io-util", "test-util"] }

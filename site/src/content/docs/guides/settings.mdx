@@ -1,0 +1,31 @@
+---
+title: Settings
+description: The few things there are to set.
+---
+
+import Shot from '../../../components/Shot.astro';
+import settings from '../../../assets/settings.png';
+
+<Shot src={settings} alt="The Settings page with display name, endpoint port and two switches" />
+
+**Display name.** What friends see next to your computer.
+
+**Endpoint port.** The port of your own address, 4010 at first. Change it if another program uses it, then change it in your tools as well.
+
+**Ask the router to open a port.** On at first. Many routers can let friends connect to you directly when the app asks. It helps, but isn't required.
+
+**Let other machines help when this one is busy.** Off at first. While your computer is answering something else, your next request can go to a friend's machine that is free and has the same model. Whoever runs that machine can read the request.
+
+## Where things are kept
+
+Everything is in `%APPDATA%\LLM Mesh`.
+
+| File | Holds |
+| --- | --- |
+| `config.json` | The settings above, and the addresses of your engines |
+| `networks.json` | Your networks and their codes: **keep it private** |
+| `friends.json` | Where your friends' machines were last reached |
+| `identity.key` | What makes your machine yours |
+| `engine-keys.json` | Keys for engines that ask for one |
+
+To uninstall, delete the app and this folder. Don't copy the folder to a second PC: two machines with one identity keep pushing each other out.

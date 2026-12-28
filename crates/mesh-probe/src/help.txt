@@ -1,0 +1,138 @@
+mesh-probe: joins a network of mesh-net from the command line and says what happens.
+
+  mesh-probe new
+      Prints a new invite code and nothing else.
+
+  mesh-probe run --code <code> --dir <folder> [options]
+      Joins the network of <code> with the identity kept in <folder>/identity.key.
+      The folder and the identity are created if missing. What the node remembers is kept in
+      <folder>/friends.json: the members that it has met, the network's id, and its own ports and
+      relay. The next run begins with that. Other networks in the file stay as they are.
+
+      --hold-secs <n>     stop after <n> seconds (default: run until Ctrl+C)
+      --label <name>      shown in the START line; letters, digits, '-' and '_'
+      --no-port-mapping   do not ask the router to open a port
+      --ipv4-only         use IPv4 only
+      --relay-first       never dial a member directly before a relayed connection to it
+      --no-lan            do not dial members on the LAN
+      --expect-none       succeed when no member is found by a node that could have found one
+
+  mesh-probe ask --code <code> --dir <folder> --model <name> --prompt <text> [options]
+      Joins, waits for a member that is on a direct link and has the model, asks it, prints
+      how that went and leaves the network. The case of the name does not matter.
+
+      --wait-secs <n>     look for such a member for <n> seconds at most (default: 120)
+      --answer-secs <n>   wait <n> seconds at most for its answer, all of it (default: 300)
+      --max-tokens <n>    ask for an answer of <n> tokens at most (default: no limit)
+
+  mesh-probe answer --code <code> --dir <folder> --model <name> [options]
+      Joins as a member that has a model of this name, and answers every request with the
+      same short text until Ctrl+C. Then it leaves the network. It answers one request at a
+      time and lets four wait; one more is refused (429). It has nothing at the other paths of
+      a machine with a model but /v1/chat/completions (404).
+
+      --slow              answer with one piece a second for 60 s
+      --hold-secs <n>     stop after <n> seconds (default: run until Ctrl+C)
+
+  Both leave the network at the end, and with it the members of it go out of friends.json.
+
+  Both also take --label, which members see as the name of this machine (default: probe),
+  --no-port-mapping, --ipv4-only, --relay-first and --no-lan.
+
+Exit code of run: 0 when a member was verified; 1 otherwise.
+With --expect-none: 0 when the node got online, at least one lookup was completed and no
+member was found; 1 otherwise. So a machine that is offline does not pass. One that is only
+listed from friends.json was not found.
+Exit code of ask: 0 when a member answered with status 200 and to the end; 1 otherwise.
+Exit code of answer: 0 when it ran until Ctrl+C or for --hold-secs; 1 otherwise.
+A usage error is 2 for every command.
+
+OUTPUT OF run
+Everything goes to stdout, one line at a time. The tool writes no IP address and no code into
+them. What a member wrote is shown as it is, but cut, and may hold anything but a code.
+Fields are key=value, separated by one space, always in the order below. No value holds a
+space, except that of link, which is always last and runs to the end of the line.
+<s> is seconds since the start with one decimal, <id> a peer id.
+
+  T+<s> START [label=<name>] peer=<id> identity=loaded|created|replaced
+  T+<s> MEMORY file=loaded|missing|set_aside|unusable friends=<n>
+        set_aside: friends.json was of no use and is now friends.json.bad.
+        unusable: the same, but it could not be renamed. It stays, and nothing is kept.
+  T+<s> NODE phase=starting|online|no_connection relays=<n> reachable=unknown|no|yes
+        port_mapping=off|trying|mapped|unavailable
+  T+<s> NETWORK network=<16 hex digits> announced=<s>|never looked_up=<s>|never machines=<n>
+        ignored=<n>
+  T+<s> MEMBER peer=<id> state=<state> memory=<memory> failed_punches=<n>
+        rtt_ms=<n>|unknown link=<link>
+  T+<s> MEMBER_GONE peer=<id>
+  T+<s> TICK connections=<n> relays=<n> members=<n> verified=<n> bytes_in=<n> bytes_out=<n>
+  T+<s> STEP kind=walk|announce|lookup state=begin|end requests=<n> answered=<n>
+        connections=<n> opened=<n> bytes_in=<n> bytes_out=<n>
+  T+<s> NOT_SAVED kind=<kind>             friends.json could not be written
+  T+<s> STOP reason=hold|signal|node_ended|output_closed|done
+
+  <state>  connecting, verified, rejected_wrong_proof, rejected_not_member, unreachable
+  <memory> no      it is not from friends.json
+           listed  it is, and was not verified yet, or only after a lookup had found somebody
+           met     it is, and was verified before any lookup that has ended had found anybody. One
+                   that was still under way may have helped.
+  <link>   none, relayed, or: direct quic|tcp v4|v6 [lan]
+
+NODE, NETWORK and MEMBER come when a value in them changes, except that rtt_ms alone does
+not bring a MEMBER line. So there is a NETWORK line for every lookup: machines is how many it
+found, and ignored how many announcers it did not believe. TICK comes every 10 s. STEP comes
+when something asked of the DHT begins or ends, up to 0.2 s late: requests and answered are its
+own, at its end; the rest are the node's totals at that moment, where opened counts connections
+since the start.
+(Lines that are broken here to fit are one line each in the output.)
+
+bytes_in and bytes_out count the content of all streams since the start. Encryption,
+handshakes and what UDP, TCP and IP add are not included, so the real traffic is higher.
+
+At the end, always in this order:
+
+  SUMMARY online=<s>|never
+  SUMMARY first_relay=<s>|never
+  SUMMARY first_announce=<s>|never
+  SUMMARY first_found=<s>|never
+  SUMMARY verified=<s>|never
+  SUMMARY direct=<s>|never          a verified member on a direct link
+  SUMMARY member peer=<id> state=<state> memory=<memory> link=<link>
+                                    one for each member, at the end
+  SUMMARY connections_at_300s=<n>|never
+  SUMMARY bytes_in=<n>
+  SUMMARY bytes_out=<n>
+
+OUTPUT OF ask AND answer
+All lines of run, and those below. <text> is a JSON string on one line, and the only value
+beside link that can hold a space. It is what a member wrote: its model's name, or its
+answer. If there is an invite code in it, it is replaced by a note. The prompt is not shown.
+
+  T+<s> NOT_ASKED reason=no_member|no_status|no_model|not_sharing
+        |no_direct_link|not_opened
+        nobody could be asked within --wait-secs; how near the nearest member came to it.
+        not_opened: it could have been asked, but the stream for the request did not open.
+  T+<s> ASKED peer=<id> model=<text>
+  T+<s> FIRST_PIECE
+  T+<s> PIECE n=<n>                       how many pieces came, at the end
+  T+<s> TEXT chars=<n> text=<text>        the first 2000 characters, and how many there were;
+                                          for a refusal, what came with it, of which only
+                                          the first 64 KiB are read and counted
+  T+<s> ANSWERED status=<n>|none secs=<s> outcome=<outcome>
+        secs counts from ASKED. PIECE and TEXT are missing if no answer began. <outcome> is
+        whole      it came to its end
+        refused    a status other than 200
+        gone       the member left or lost its connection
+        broke_off  the answer has no proper end, and the member is still there
+        too_slow   it had not ended after --answer-secs
+
+  T+<s> REQUEST peer=<id>                 taken; it may have to wait for its turn
+  T+<s> ENDED outcome=done|left|stalled|stopped peer=<id>
+        left: the other end went away first. stalled: it took nothing for 60 s and was cut
+        off. stopped: answer itself was told to stop.
+  T+<s> REFUSED status=<n> peer=<id>      not taken: another path or model, too many
+                                          wait, or too much is on its way
+
+STOP reason=done comes when ask has nothing more to do.
+
+An error that keeps a command from starting is one line that begins with "error: ".

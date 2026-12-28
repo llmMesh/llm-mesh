@@ -1,0 +1,19 @@
+---
+title: Follow what happens
+description: The Activity page shows every request, never its text.
+---
+
+import Shot from '../../../components/Shot.astro';
+import activity from '../../../assets/activity-chloe.png';
+
+The Activity page lists the latest 200 requests: yours, and those your computer answered for friends.
+
+<Shot src={activity} alt="Chloe's Activity page: her own requests, answered by Ben and Anna, with duration, speed and tokens" />
+
+In this picture Chloe has no engine at all. Her requests were answered by Ben and Anna.
+
+- **From** is who asked, and **Served by** is who answered.
+- **Speed** comes from the engine when it gives one. Otherwise the app measures it.
+- If a machine failed and another one took over, the row names the other machines that received the request.
+
+The list is kept in memory and is gone when you close the app. It holds no questions and no answers.
