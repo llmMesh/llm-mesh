@@ -63,20 +63,21 @@ pub fn run_server() -> std::process::ExitCode;
 pub fn local_time() -> TimeOfDay;
 ```
 
-- [ ] `Cargo.toml`: `default-run = "llm_mesh"`; `[lib] name = "llm_mesh_app"`; `[[bin]] llm_mesh` (`src/main.rs`,
+- [x] `Cargo.toml`: `default-run = "llm_mesh"`; `[lib] name = "llm_mesh_app"`; `[[bin]] llm_mesh` (`src/main.rs`,
       `required-features = ["window"]`) and `llm-mesh-server`; `default = ["window"]`; `window` turns on `gpui`, `gpui_platform`,
       `gpui-component`, `gpui-kit-assets`, `notify-rust`, `raw-window-handle`, `wayland-client`, `wayland-protocols`, all optional.
-- [ ] `main.rs` keeps the `windows_subsystem` line and calls `run_window()`; its body moves to `window.rs` unchanged.
-- [ ] The server program knows `--self-check` and `version`, both printing `Version::running()`; anything else ends with 2.
-- [ ] `build.rs` gives each program its own resource (`embed_resource::compile_for`): `server.rc` says "LLM Mesh server" and
+- [x] `main.rs` keeps the `windows_subsystem` line and calls `run_window()`; its body moves to `window.rs` unchanged.
+- [x] The server program knows `--self-check` and `version`, both printing `Version::running()`; anything else ends with 2.
+- [x] `build.rs` gives each program its own resource (`embed_resource::compile_for`): `server.rc` says "LLM Mesh server" and
       `llm-mesh-server.exe`, same icon. The C++ runtime check stays.
-- [ ] What only the window uses is dead code without it: put it behind the feature, or `allow(dead_code)` on that item with
-      `cfg_attr(not(feature = "window"), …)`. Never on a whole module.
-- [ ] Test `tests/server_program.rs`: `the_server_says_its_version` runs `env!("CARGO_BIN_EXE_llm-mesh-server")` with each;
+- [x] What only the window uses is dead code without it: put it behind the feature, or `allow(dead_code)` on that item with
+      `cfg_attr(not(feature = "window"), …)`. Never on a whole module. *(For now one line in `lib.rs` for all, because nothing
+      of the server reaches the core yet; task 6 takes it away.)*
+- [x] Test `tests/server_program.rs`: `the_server_says_its_version` runs `env!("CARGO_BIN_EXE_llm-mesh-server")` with each;
       code 0 and `CARGO_PKG_VERSION` on standard output. `an_unknown_argument_is_not_repeated`: `xyzzy-secret` gives code 2, and
       neither output has it.
-- [ ] `cargo tree -p llm_mesh --no-default-features -e normal` names no `gpui`, `wayland`, `xkbcommon`, `x11`.
-- [ ] Commit "A library and two programs, one without a window".
+- [x] `cargo tree -p llm_mesh --no-default-features -e normal` names no `gpui`, `wayland`, `xkbcommon`, `x11`.
+- [x] Commit "A library and two programs, one without a window".
 
 ### Task 2: the endpoint on the LAN
 
@@ -269,6 +270,7 @@ Update     Version 0.4.0 is available. It is installed at the next start.
       `test-net`, one asks the other. All output of the log during them has none of the codes and keys.
 - [ ] Tests of the real program: start, `status`, `set name`, `set port`, `lan on`, `lan key`, a second `run` (code 1), the client without a server
       (code 3), `status` into a closed pipe, `stop`, SIGTERM on Linux. Never a network.
+- [ ] The `allow(dead_code)` at the top of `lib.rs` goes; what only the window uses gets its own.
 - [ ] Commit "Server: runs, answers commands and stops without cutting answers off".
 
 ### Task 7: updates for either program

@@ -10,6 +10,32 @@ description = "Share the AI models on your computers with friends, with no serve
 repository = "https://github.com/llmMesh/llm-mesh"
 license = "MIT"
 publish = false
+default-run = "llm_mesh"
+
+[lib]
+name = "llm_mesh_app"
+
+[[bin]]
+name = "llm_mesh"
+path = "src/main.rs"
+required-features = ["window"]
+
+[[bin]]
+name = "llm-mesh-server"
+path = "src/bin/llm-mesh-server.rs"
+
+[features]
+default = ["window"]
+window = [
+    "dep:gpui",
+    "dep:gpui_platform",
+    "dep:gpui-component",
+    "dep:gpui-kit-assets",
+    "dep:notify-rust",
+    "dep:raw-window-handle",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+]
 
 [dependencies]
 # Never with its feature `test-net` here, which is for tests with real nodes: see below.
@@ -21,15 +47,15 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
-gpui = "0.3.0"
-gpui_platform = "0.3.0"
+gpui = { version = "0.3.0", optional = true }
+gpui_platform = { version = "0.3.0", optional = true }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt", "sync", "time"] }
 axum = { version = "0.8.9", default-features = false }
 hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["service", "tokio"] }
 futures = "0.3.34"
-gpui-component = "1.1.0"
-gpui-kit-assets = { version = "1.1.0", default-features = false, features = ["gpui-pre", "bundled"] }
+gpui-component = { version = "1.1.0", optional = true }
+gpui-kit-assets = { version = "1.1.0", default-features = false, features = ["gpui-pre", "bundled"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 dirs = "7.0.0"
@@ -41,14 +67,14 @@ windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Syst
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Without these two it builds all the same, and then runs without a window.
-gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"], optional = true }
 libc = "0.2.192"
 # To tell the user why the window cannot open when started from the menu (`src/ui/no_window.rs`).
-notify-rust = "4.19.1"
+notify-rust = { version = "4.19.1", optional = true }
 # To hand the desktop's activation token to this app's own Wayland window (`src/ui/raise.rs`).
-raw-window-handle = "0.6.2"
-wayland-client = { version = "0.31.15", features = ["system"] }
-wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+raw-window-handle = { version = "0.6.2", optional = true }
+wayland-client = { version = "0.31.15", features = ["system"], optional = true }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"], optional = true }
 
 [dev-dependencies]
 mesh-net = { path = "crates/mesh-net", features = ["test-net"] }
