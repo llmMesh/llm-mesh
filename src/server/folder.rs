@@ -153,69 +153,41 @@ fn unusable(path: &Path, why: impl std::fmt::Display) -> String {
 /// what is in it.
 #[cfg(windows)]
 fn protect(dir: &Path) -> Result<(), String> {
-    let sid = current_user_sid().map_err(|why| cannot_use(dir, why))?;
+    let sid = super::rights::current_user_sid().map_err(|why| cannot_use(dir, why))?;
     let sddl = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})");
     set_dacl(dir, &sddl).map_err(|why| cannot_use(dir, why))
 }
 
 #[cfg(windows)]
 fn set_dacl(dir: &Path, sddl: &str) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SE_FILE_OBJECT,
-        SetNamedSecurityInfoW,
-    };
+    use windows_sys::Win32::Security::Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW};
     use windows_sys::Win32::Security::{
-        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
     };
 
-    let sddl = wide(std::ffi::OsStr::new(sddl));
+    let descriptor = super::rights::Descriptor::from_sddl(sddl)
+        .map_err(|why| format!("cannot make the rights: {why}"))?;
+    let dacl = descriptor.dacl().map_err(|why| why.to_string())?;
     let dir = wide(dir.as_os_str());
-    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-    // SAFETY: the strings are NUL-terminated, and `descriptor` is freed below.
-    let made = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            1,
-            &mut descriptor,
+    // SAFETY: `descriptor` is alive while `dacl` is used.
+    let code = unsafe {
+        SetNamedSecurityInfoW(
+            dir.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
             std::ptr::null_mut(),
         )
     };
-    if made == 0 {
-        return Err(format!("cannot make the rights: {}", std::io::Error::last_os_error()));
+    if code != 0 {
+        return Err(format!(
+            "cannot set the rights: {}",
+            std::io::Error::from_raw_os_error(code as i32)
+        ));
     }
-    let result = (|| {
-        let mut present = 0;
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let mut defaulted = 0;
-        // SAFETY: `descriptor` is a valid security descriptor obtained above.
-        let got = unsafe {
-            GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)
-        };
-        if got == 0 || present == 0 || dacl.is_null() {
-            return Err("cannot read the rights that were made".to_owned());
-        }
-        // SAFETY: the ACL belongs to `descriptor`, which is alive until below.
-        let code = unsafe {
-            SetNamedSecurityInfoW(
-                dir.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                dacl,
-                std::ptr::null_mut(),
-            )
-        };
-        if code != 0 {
-            return Err(format!("cannot set the rights: {}", std::io::Error::from_raw_os_error(code as i32)));
-        }
-        Ok(())
-    })();
-    // SAFETY: `descriptor` came from `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
-    unsafe { LocalFree(descriptor as HLOCAL) };
-    result
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -224,62 +196,7 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// The SID of the account that runs this copy, as SDDL writes it.
-#[cfg(windows)]
-fn current_user_sid() -> Result<String, String> {
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
-    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    let mut token: HANDLE = std::ptr::null_mut();
-    // SAFETY: `token` is a live writable value; the process handle is the pseudo handle of this one.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(format!("cannot read this account: {}", std::io::Error::last_os_error()));
-    }
-    let result = (|| {
-        let mut needed = 0u32;
-        // SAFETY: a null buffer with length 0 asks for the size.
-        unsafe {
-            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
-        }
-        if needed == 0 {
-            return Err("cannot read this account".to_owned());
-        }
-        let mut buffer =
-            vec![0u64; (needed as usize).div_ceil(std::mem::size_of::<u64>())];
-        // SAFETY: `buffer` is aligned for `TOKEN_USER`, writable, and at least `needed` bytes long.
-        if unsafe {
-            GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), needed, &mut needed)
-        } == 0
-        {
-            return Err(format!("cannot read this account: {}", std::io::Error::last_os_error()));
-        }
-        // SAFETY: `GetTokenInformation` filled the buffer with a `TOKEN_USER` at its start.
-        let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
-        let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
-        // SAFETY: `user.User.Sid` is a valid SID in the buffer; `text` is freed below.
-        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
-            return Err(format!("cannot read this account: {}", std::io::Error::last_os_error()));
-        }
-        let mut length = 0usize;
-        // SAFETY: the system returned a NUL-terminated string in `text`.
-        let sid = unsafe {
-            while *text.add(length) != 0 {
-                length += 1;
-            }
-            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-            LocalFree(text as HLOCAL);
-            sid
-        };
-        Ok(sid)
-    })();
-    // SAFETY: `token` came from `OpenProcessToken`.
-    unsafe { CloseHandle(token) };
-    result
-}
 
 #[cfg(test)]
 mod tests {
@@ -534,7 +451,7 @@ mod tests {
         };
         use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 
-        let sid = current_user_sid().unwrap();
+        let sid = super::super::rights::current_user_sid().unwrap();
         let sddl = |dir: &Path| -> String {
             use std::os::windows::ffi::OsStrExt;
             let wide: Vec<u16> =

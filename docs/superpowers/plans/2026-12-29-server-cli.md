@@ -208,16 +208,16 @@ pub fn send(dir: &Path, request: &Request, within: Duration) -> Result<Reply, No
 pub enum NotSent { NobodyThere, NotAllowed, NoAnswer }
 ```
 
-- [ ] Linux: `control.sock`, 0600, through `/proc/self/fd`, as `src/instance/socket.rs` does. A left-over one is replaced.
-- [ ] Windows: tokio's named pipe, name `llm-mesh-` and 32 random hex digits in `control.json` (written whole, then
+- [x] Linux: `control.sock`, 0600, through `/proc/self/fd`, as `src/instance/socket.rs` does. A left-over one is replaced.
+- [x] Windows: tokio's named pipe, name `llm-mesh-` and 32 random hex digits in `control.json` (written whole, then
       renamed), `first_pipe_instance`, `reject_remote_clients`, rights by SDDL for SYSTEM, administrators, this user and `user`
       (a SID). The next instance is made before the present one is served.
-- [ ] One JSON line each way, at most 64 KB; 10 s for the client's; each connection on a thread or task of its own.
-- [ ] Tests: there and back; a second client during a slow first; one that says nothing, one that sends 65 KB, one that sends
+- [x] One JSON line each way, at most 64 KB; 10 s for the client's; each connection on a thread or task of its own.
+- [x] Tests: there and back; a second client during a slow first; one that says nothing, one that sends 65 KB, one that sends
       no JSON, one that leaves: the next is answered; left-over socket or `control.json` → `NobodyThere` in under 2 s; a folder
       with a path of 200 characters; mode 0600; on Windows the rights read back; `Debug` of every `Request` and of `Reply`
       with `sekret` in each field does not have it.
-- [ ] Commit "Server: a way in for commands, for its own account only".
+- [x] Commit "Server: a way in for commands, for its own account only".
 
 ### Task 6: the server runs and answers
 

@@ -1,7 +1,12 @@
 //! The server's program, without a window.
 
 mod args;
+// The server's code calls the control channel from the next step.
+#[allow(dead_code)]
+mod control;
 mod folder;
+#[cfg(windows)]
+mod rights;
 
 use std::io::Write;
 use std::path::PathBuf;

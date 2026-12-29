@@ -3,6 +3,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 /// A `&'static str`, so that a refusal can repeat nothing of what was given.
 pub type Wrong = &'static str;
 
@@ -53,7 +55,7 @@ pub enum KeyFrom {
     File(PathBuf),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Switch {
     Sharing,
     RouterPort,
