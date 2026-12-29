@@ -31,6 +31,7 @@ mod asking;
 mod engines;
 mod friends;
 mod generate;
+mod lan;
 mod leaving;
 mod limits;
 pub(crate) mod loaders;
@@ -58,6 +59,7 @@ const LIMITS: Limits = Limits {
     members_waiting: 16,
     one_member_waiting: 4,
     connections: 64,
+    lan_connections: 48,
     members_streams: 64,
     one_member_streams: 8,
     headers: PATIENCE,
@@ -95,7 +97,16 @@ fn proxy_with(serving: Vec<ServedEngine>, limits: Limits) -> (Proxy, u16, Receiv
 fn wiring(serving: ServingCell, own: OwnStatus, events: Sink) -> Wiring {
     let (may_leave, members) = (MayLeave::default(), MembersCell::default());
     let gate = Gate::default();
-    Wiring { serving, own, may_leave, members, events, news: Arc::new(|_| {}), gate }
+    Wiring {
+        serving,
+        own,
+        may_leave,
+        members,
+        events,
+        news: Arc::new(|_| {}),
+        gate,
+        lan: LanCell::default(),
+    }
 }
 
 /// What members are told at first: this machine shares.
@@ -774,6 +785,7 @@ struct Rig {
     may_leave: MayLeave,
     members: MembersCell,
     gate: Gate,
+    lan: LanCell,
     news: Receiver<PeerNews>,
     events: Receiver<Event>,
     seen: Vec<Event>,
@@ -805,14 +817,29 @@ impl Rig {
         let news_sink: NewsSink = Arc::new(move |news| {
             sender.send(news).ok();
         });
-        let wiring = Wiring { news: news_sink, ..wiring(cell.clone(), own.clone(), sink) };
+        let lan = LanCell::default();
+        let wiring =
+            Wiring { news: news_sink, lan: lan.clone(), ..wiring(cell.clone(), own.clone(), sink) };
         let (may_leave, members, gate) =
             (wiring.may_leave.clone(), wiring.members.clone(), wiring.gate.clone());
         let proxy = start(wiring, limits).unwrap();
         let (opened, port) = open_any(&proxy);
         opened();
         let (serving, seen) = (cell, Vec::new());
-        Self { proxy, port, serving, own, may_leave, members, gate, news, events, seen, panics }
+        Self {
+            proxy,
+            port,
+            serving,
+            own,
+            may_leave,
+            members,
+            gate,
+            lan,
+            news,
+            events,
+            seen,
+            panics,
+        }
     }
 
     /// A client that reaches the proxy over a pipe, which holds at most `capacity` bytes.

@@ -17,7 +17,7 @@ use crate::network::life::{
     Membership, NodeControl, NodeNews, NodeProblem, NodeSink, StartNode, node_control,
 };
 use crate::proxy::{
-    self, Endpoint, Gate, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
+    self, Endpoint, Gate, LanCell, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
     ServingCell, Wiring,
 };
 use crate::update::restart::After;
@@ -91,6 +91,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         events: inbox.request_sink(),
         news: inbox.news_sink(),
         gate: gate.clone(),
+        lan: LanCell::default(),
     };
     let at_work = AtWork::default();
     let has_work = at_work.clone();
@@ -163,6 +164,12 @@ impl Endpoint for NoEndpoint {
     fn open(&self, _port: u16) -> Result<Opened, PortProblem> {
         Err(PortProblem::Other)
     }
+
+    fn open_lan(&self, _port: u16) -> Result<(), PortProblem> {
+        Err(PortProblem::Other)
+    }
+
+    fn close_lan(&self) {}
 
     fn stop(&self) {}
 }

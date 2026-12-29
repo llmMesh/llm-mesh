@@ -76,6 +76,12 @@ impl Endpoint for FakeEndpoint {
         Ok(Box::new(move || listener.serve()))
     }
 
+    fn open_lan(&self, _port: u16) -> Result<(), PortProblem> {
+        Ok(())
+    }
+
+    fn close_lan(&self) {}
+
     fn stop(&self) {
         self.did.lock().unwrap().push(Did::Stop);
     }

@@ -153,7 +153,7 @@ async fn answer_one(place: Place, stream: PeerStream, app: App) {
     let socket = Socket::new(io, limits.write_stall, limits.drain);
     let socket = socket.for_one_request(limits.member_stall);
     let watcher = socket.clone();
-    serve_connection(socket, limits, answer).await;
+    serve_connection(socket, limits, answer, None).await;
     drop(place);
     // The stream ends here, but `mesh-net` keeps the connection that an accepter held for
     // `ACCEPTER_LINGERS` after that, so what was sent may still be on its way to the member. If

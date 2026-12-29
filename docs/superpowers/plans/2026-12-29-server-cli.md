@@ -98,23 +98,23 @@ fn close_lan(&self);                                       // returns once only 
 Wiring { .., lan: LanCell }   Limits { .., lan_connections: 48 }
 ```
 
-- [ ] `LanKey`: `sk-` and 64 lower-case hex digits from `getrandom`. `lets_in`: `None` in the cell lets nobody in;
+- [x] `LanKey`: `sk-` and 64 lower-case hex digits from `getrandom`. `lets_in`: `None` in the cell lets nobody in;
       `Authorization: Bearer <key>` (scheme in any case) or `x-api-key`; each at most once; compared by SHA-256 of both
       sides without an early end.
-- [ ] Linux: `open_lan` closes the narrow listener, waits for the proxy's word, binds `0.0.0.0`, and binds the narrow one
+- [x] Linux: `open_lan` closes the narrow listener, waits for the proxy's word, binds `0.0.0.0`, and binds the narrow one
       again if that fails. Windows: the narrow one stays, a second listener on `0.0.0.0` comes beside it. The proxy accepts
       from both. A later `open(port)` for another port replaces all; the core calls `open_lan` again.
-- [ ] A connection is the LAN's if its other end's address is not a loopback one (an IPv4 one written as IPv6 counts as
+- [x] A connection is the LAN's if its other end's address is not a loopback one (an IPv4 one written as IPv6 counts as
       IPv4). It goes into the request's extensions. `who_may_call` asks `LanCell` for each such request, before anything of
       its body is read: 401, `WWW-Authenticate: Bearer`, error code `invalid_api_key`, "This endpoint needs its key.",
       connection closed. `OPTIONS` passes. With the key any `Host` and `Origin`; the origin is echoed.
-- [ ] Tests, playing the LAN over an address of this computer that is not loopback, or by an inner function that takes the
+- [x] Tests, playing the LAN over an address of this computer that is not loopback, or by an inner function that takes the
       peer's address where there is none: no key, wrong key, key of another length, twice → 401 on `/health`, `/v1/models`,
       `/v1/chat/completions`; right key in both headers → 200; foreign `Host` and `Origin` with it → 200; `OPTIONS` without →
       204; `127.0.0.1` without a key as before, with a foreign `Host` 403 as before; neither header reaches an engine or a
       member; 48 LAN connections open and one from `127.0.0.1` still answered; **an open connection gets 401 after the cell
       is set to `None` and to a new key, while an answer that runs arrives whole**; port taken → error, and `127.0.0.1` answers.
-- [ ] Commit "The endpoint can listen on the LAN, with a key".
+- [x] Commit "The endpoint can listen on the LAN, with a key".
 
 ### Task 3: the core's part
 

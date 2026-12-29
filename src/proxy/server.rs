@@ -4,8 +4,9 @@
 use std::convert::Infallible;
 use std::future::pending;
 use std::io;
-use std::net::TcpListener as StdListener;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener as StdListener};
 use std::sync::atomic::AtomicU64;
+use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -13,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::body::{Body, HttpBody};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -25,7 +26,7 @@ use hyper_util::service::TowerToHyperService;
 use mesh_net::wire;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -39,8 +40,9 @@ use super::contract::{
 use super::errors;
 use super::gate::Gate;
 use super::generate::{came_back, generate};
+use super::lan::LanCell;
 use super::members;
-use super::origin::{OriginCheck, check_origin, host_allowed};
+use super::origin::{OriginCheck, check_any_origin, check_origin, from_lan, host_allowed};
 use super::queue::Queues;
 use super::remembered::Remembered;
 use super::socket::{Io, Socket};
@@ -68,6 +70,8 @@ pub struct Limits {
     pub one_member_waiting: usize,
     /// How many connections may be open at once; one more is closed at once.
     pub connections: usize,
+    /// How many of them may be the LAN's; one more is closed at once.
+    pub lan_connections: usize,
     /// How many streams of all members may be open at once, and how many of one member; one more is
     /// dropped at once.
     pub members_streams: usize,
@@ -108,6 +112,7 @@ impl Limits {
         members_waiting: 16,
         one_member_waiting: 4,
         connections: 64,
+        lan_connections: 48,
         members_streams: 64,
         one_member_streams: 8,
         headers: Duration::from_secs(10),
@@ -138,11 +143,24 @@ struct Running {
 }
 
 enum Order {
-    /// Serve on this listener from now on, in place of the one before.
+    /// Serve on this listener from now on, in place of all listeners before.
     Serve(StdListener),
+    /// Serve on the wide listener as well, beside the narrow one.
+    #[allow(dead_code)] // used by the core's LAN commands
+    AddWide(StdListener, std_mpsc::Sender<Result<(), PortProblem>>),
+    /// Drop the wide listener, if there is one, and reply on which port it was.
+    #[allow(dead_code)] // used by the core's LAN commands
+    DropWide(std_mpsc::Sender<Option<u16>>),
+    /// Reply on the port of the wide listener, if there is one.
+    #[allow(dead_code)] // used by the core's LAN commands
+    WidePort(std_mpsc::Sender<Option<u16>>),
+    /// Drop every listener, and reply on the port that was listening, if there was one.
+    #[cfg(not(windows))]
+    #[allow(dead_code)] // used by the core's LAN commands
+    DropAll(std_mpsc::Sender<Option<u16>>),
     /// Answer on this stream too.
     #[cfg(test)]
-    Talk(Box<dyn Io>),
+    Talk(Box<dyn Io>, Option<SocketAddr>),
     /// Ask and answer the members this way from now on, and have done with the way before.
     Link(Option<PeersLink>),
     Stop,
@@ -158,6 +176,7 @@ pub struct Wiring {
     pub events: Sink,
     pub news: NewsSink,
     pub gate: Gate,
+    pub lan: LanCell,
 }
 
 /// Starts the thread `proxy` with its runtime. Serves nothing until a listener is opened
@@ -193,6 +212,60 @@ impl Endpoint for Proxy {
         }))
     }
 
+    fn open_lan(&self, port: u16) -> Result<(), PortProblem> {
+        if self.wide_port() == Some(port) {
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        {
+            // 0.0.0.0 cannot take the port while 127.0.0.1 has it here.
+            let previous = self.drop_all()?;
+            let wide = match listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port) {
+                Ok(wide) => wide,
+                Err(e) => {
+                    eprintln!("proxy: cannot listen on 0.0.0.0:{port}: {e}");
+                    let problem = PortProblem::of(&e);
+                    if let Some(previous) = previous {
+                        self.restore_narrow(previous);
+                    }
+                    return Err(problem);
+                }
+            };
+            #[cfg(test)]
+            self.note(&wide);
+            let result = self.add_wide(wide);
+            if result.is_err()
+                && let Some(previous) = previous
+            {
+                self.restore_narrow(previous);
+            }
+            result
+        }
+        #[cfg(windows)]
+        {
+            // The narrow listener stays; the wide one comes beside it.
+            let wide = listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
+                .inspect_err(|e| eprintln!("proxy: cannot listen on 0.0.0.0:{port}: {e}"))
+                .map_err(|e| PortProblem::of(&e))?;
+            #[cfg(test)]
+            self.note(&wide);
+            self.add_wide(wide)
+        }
+    }
+
+    fn close_lan(&self) {
+        #[cfg(windows)]
+        {
+            // The narrow listener stayed all along.
+            let _ = self.drop_wide();
+        }
+        #[cfg(not(windows))]
+        {
+            let Some(port) = self.drop_wide() else { return };
+            self.restore_narrow(port);
+        }
+    }
+
     fn stop(&self) {
         self.0.stop();
     }
@@ -207,6 +280,63 @@ impl Proxy {
         // If the proxy has ended, the link comes back in the error and is dropped.
         self.0.orders.send(Order::Link(link)).ok();
     }
+
+    #[cfg(not(windows))]
+    #[allow(dead_code)] // used by the core's LAN commands
+    fn restore_narrow(&self, port: u16) {
+        match listen_on(IpAddr::V4(Ipv4Addr::LOCALHOST), port) {
+            Ok(narrow) => {
+                self.0.orders.send(Order::Serve(narrow)).ok();
+            }
+            Err(e) => eprintln!("proxy: cannot listen on 127.0.0.1:{port}: {e}"),
+        }
+    }
+
+    #[allow(dead_code)] // used by the core's LAN commands
+    fn add_wide(&self, wide: StdListener) -> Result<(), PortProblem> {
+        let (done, reply) = std_mpsc::channel();
+        self.0
+            .orders
+            .send(Order::AddWide(wide, done))
+            .map_err(|_| PortProblem::Other)?;
+        reply.recv().unwrap_or(Err(PortProblem::Other))
+    }
+
+    #[allow(dead_code)] // used by the core's LAN commands
+    fn drop_wide(&self) -> Option<u16> {
+        let (done, reply) = std_mpsc::channel();
+        if self.0.orders.send(Order::DropWide(done)).is_err() {
+            return None;
+        }
+        reply.recv().ok().flatten()
+    }
+
+    #[allow(dead_code)] // used by the core's LAN commands
+    fn wide_port(&self) -> Option<u16> {
+        let (done, reply) = std_mpsc::channel();
+        if self.0.orders.send(Order::WidePort(done)).is_err() {
+            return None;
+        }
+        reply.recv().ok().flatten()
+    }
+
+    #[cfg(not(windows))]
+    #[allow(dead_code)] // used by the core's LAN commands
+    fn drop_all(&self) -> Result<Option<u16>, PortProblem> {
+        let (done, reply) = std_mpsc::channel();
+        self.0
+            .orders
+            .send(Order::DropAll(done))
+            .map_err(|_| PortProblem::Other)?;
+        reply.recv().map_err(|_| PortProblem::Other)
+    }
+
+    #[cfg(test)]
+    fn note(&self, listener: &StdListener) {
+        if let Ok(address) = listener.local_addr() {
+            self.0.opened.lock().unwrap().push(address);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,7 +348,12 @@ impl Proxy {
 
     /// Has it answer on a stream that is no TCP connection.
     pub fn talk(&self, stream: impl Io) {
-        self.0.orders.send(Order::Talk(Box::new(stream))).ok();
+        self.0.orders.send(Order::Talk(Box::new(stream), None)).ok();
+    }
+
+    /// Has it answer on a stream as if it came from `peer`.
+    pub fn talk_from(&self, stream: impl Io, peer: SocketAddr) {
+        self.0.orders.send(Order::Talk(Box::new(stream), Some(peer))).ok();
     }
 }
 
@@ -246,20 +381,68 @@ async fn serve(mut orders: UnboundedReceiver<Order>, app: App) {
     let router = router(app.clone());
     // What the link needs done. Dropping it drops the members' streams.
     let mut linked = JoinSet::new();
-    let mut listener: Option<TcpListener> = None;
+    let mut narrow: Option<TcpListener> = None;
+    let mut wide: Option<TcpListener> = None;
     let places = Arc::new(Semaphore::new(limits.connections));
+    let lan_places = Arc::new(Semaphore::new(limits.lan_connections));
     loop {
         tokio::select! {
             biased;
             order = orders.recv() => match order {
-                Some(Order::Serve(new)) => match TcpListener::from_std(new) {
-                    Ok(new) => listener = Some(new), // closes the one before
-                    Err(e) => eprintln!("proxy: cannot serve on the new listener: {e}"),
+                Some(Order::Serve(new)) => match serve_on(new) {
+                    Ok(new) => {
+                        narrow = Some(new); // closes the ones before
+                        wide = None;
+                    }
+                    Err(_) => {}
                 },
+                Some(Order::AddWide(new, done)) => {
+                    let result = serve_on(new);
+                    match result {
+                        Ok(listener) => {
+                            wide = Some(listener);
+                            done.send(Ok(())).ok();
+                        }
+                        Err(problem) => {
+                            done.send(Err(problem)).ok();
+                        }
+                    }
+                }
+                Some(Order::DropWide(done)) => {
+                    let port = wide
+                        .take()
+                        .and_then(|listener| listener.local_addr().ok())
+                        .map(|address| address.port());
+                    done.send(port).ok();
+                }
+                Some(Order::WidePort(done)) => {
+                    let port = wide
+                        .as_ref()
+                        .and_then(|listener| listener.local_addr().ok())
+                        .map(|address| address.port());
+                    done.send(port).ok();
+                }
+                #[cfg(not(windows))]
+                Some(Order::DropAll(done)) => {
+                    let narrow_port = narrow
+                        .take()
+                        .and_then(|listener| listener.local_addr().ok())
+                        .map(|address| address.port());
+                    let wide_port = wide
+                        .take()
+                        .and_then(|listener| listener.local_addr().ok())
+                        .map(|address| address.port());
+                    done.send(narrow_port.or(wide_port)).ok();
+                }
                 #[cfg(test)]
-                Some(Order::Talk(stream)) => {
+                Some(Order::Talk(stream, peer)) => {
+                    let Some(slot) = admit(&places, &lan_places, peer) else { continue };
+                    let router = router.clone();
                     let socket = local(stream, &limits);
-                    tokio::spawn(serve_connection(socket, limits, by(router.clone())));
+                    tokio::spawn(async move {
+                        serve_connection(socket, limits, by(router), peer).await;
+                        drop(slot);
+                    });
                 }
                 Some(Order::Link(link)) => {
                     // Waited for, so that the core hears the end of each old status stream before
@@ -275,25 +458,68 @@ async fn serve(mut orders: UnboundedReceiver<Order>, app: App) {
                 }
                 Some(Order::Stop) | None => return,
             },
-            stream = accept(listener.as_ref()) => {
-                let Ok(place) = places.clone().try_acquire_owned() else { continue };
+            (stream, peer) = accept(narrow.as_ref(), wide.as_ref()) => {
+                let Some(slot) = admit(&places, &lan_places, Some(peer)) else { continue };
                 let router = router.clone();
                 stream.set_nodelay(true).ok(); // each piece of an answer goes out as it comes
                 tokio::spawn(async move {
-                    serve_connection(local(stream, &limits), limits, by(router)).await;
-                    drop(place);
+                    serve_connection(local(stream, &limits), limits, by(router), Some(peer)).await;
+                    drop(slot);
                 });
             }
         }
     }
 }
 
+/// A listener ready to be served.
+fn serve_on(listener: StdListener) -> Result<TcpListener, PortProblem> {
+    TcpListener::from_std(listener).map_err(|e| {
+        eprintln!("proxy: cannot serve on the new listener: {e}");
+        PortProblem::of(&e)
+    })
+}
+
+/// A listener on `ip` and `port`, ready to be served.
+#[allow(dead_code)] // used by the core's LAN commands
+fn listen_on(ip: IpAddr, port: u16) -> io::Result<StdListener> {
+    StdListener::bind((ip, port))
+        .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+}
+
+/// One place among all connections, and for the LAN's one of its own.
+fn admit(
+    places: &Arc<Semaphore>,
+    lan_places: &Arc<Semaphore>,
+    peer: Option<SocketAddr>,
+) -> Option<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>)> {
+    let place = places.clone().try_acquire_owned().ok()?;
+    let lan_place = if peer.is_some_and(from_lan) {
+        Some(lan_places.clone().try_acquire_owned().ok()?)
+    } else {
+        None
+    };
+    Some((place, lan_place))
+}
+
 /// The next connection; never, while there is no listener.
-async fn accept(listener: Option<&TcpListener>) -> TcpStream {
-    let Some(listener) = listener else { return pending().await };
+async fn accept(
+    narrow: Option<&TcpListener>,
+    wide: Option<&TcpListener>,
+) -> (TcpStream, SocketAddr) {
+    match (narrow, wide) {
+        (None, None) => pending().await,
+        (Some(listener), None) | (None, Some(listener)) => accept_on(listener).await,
+        (Some(narrow), Some(wide)) => tokio::select! {
+            accepted = accept_on(narrow) => accepted,
+            accepted = accept_on(wide) => accepted,
+        },
+    }
+}
+
+async fn accept_on(listener: &TcpListener) -> (TcpStream, SocketAddr) {
     loop {
         match listener.accept().await {
-            Ok((stream, _)) => return stream,
+            Ok(accepted) => return accepted,
             Err(_) => sleep(ACCEPT_RETRY).await,
         }
     }
@@ -317,10 +543,15 @@ pub async fn serve_connection<A: Future<Output = Result<Response, Infallible>>>(
     socket: Socket<impl Io>,
     limits: Limits,
     answer: impl Fn(Request) -> A,
+    peer: Option<SocketAddr>,
 ) {
+    let on_lan = peer.is_some_and(from_lan);
     let watching = socket.clone();
     let answer = move |mut request: Request<Incoming>| {
         request.extensions_mut().insert(watching.written());
+        if on_lan {
+            request.extensions_mut().insert(FromLan);
+        }
         answer(request.map(|body| Body::new(watching.watch(body))))
     };
     // An error is the client's doing: it left, stopped reading, or sent something that is
@@ -342,6 +573,7 @@ pub struct App {
     pub events: Sink,
     pub news: NewsSink,
     pub gate: Gate,
+    pub lan: LanCell,
     /// The way to the members, while there is one.
     pub link: LinkCell,
     /// Which member has which conversation. It outlives the link: a member is the same on the next.
@@ -359,7 +591,7 @@ pub struct App {
 
 impl App {
     pub fn new(wiring: Wiring, limits: Limits) -> Self {
-        let Wiring { serving, own, may_leave, members, events, news, gate } = wiring;
+        let Wiring { serving, own, may_leave, members, events, news, gate, lan } = wiring;
         let bodies = Bodies::new(limits.bodies);
         Self {
             serving,
@@ -369,6 +601,7 @@ impl App {
             events,
             news,
             gate,
+            lan,
             link: LinkCell::default(),
             remembered: Arc::default(),
             limits,
@@ -405,9 +638,16 @@ pub fn router(app: App) -> Router {
         .with_state(app)
 }
 
+/// Marks a request that came in on a connection from another machine.
+#[derive(Clone, Copy)]
+struct FromLan;
+
 /// Lets through programs on this machine and pages served from it, on every route, but nothing that
 /// this app itself has sent.
 async fn who_may_call(State(app): State<App>, request: Request, next: Next) -> Response {
+    if request.extensions().get::<FromLan>().is_some() {
+        return from_lan_call(app, request, next).await;
+    }
     if let Some(answer) = came_back(&app, &request) {
         return answer;
     }
@@ -418,14 +658,38 @@ async fn who_may_call(State(app): State<App>, request: Request, next: Next) -> R
     };
     let from_here = only_value(headers, header::HOST).is_ok_and(host_allowed);
 
-    let mut answer = if !from_here {
+    let answer = if !from_here {
         forbidden("This endpoint is reached as 127.0.0.1, localhost or [::1]", "forbidden_host")
     } else if origin == OriginCheck::Forbidden {
         forbidden("Pages from this origin may not use this endpoint", "forbidden_origin")
     } else {
         next.run(request).await
     };
+    with_origin(answer, origin)
+}
 
+/// A connection from another machine: the key, unless this is the question before a request; with
+/// the key, any `Host` and any `Origin`.
+async fn from_lan_call(app: App, request: Request, next: Next) -> Response {
+    if request.method() != Method::OPTIONS && !app.lan.lets_in(request.headers()) {
+        return needs_key();
+    }
+    if let Some(answer) = came_back(&app, &request) {
+        return answer;
+    }
+    let origin = match only_value(request.headers(), header::ORIGIN) {
+        Ok(origin) => check_any_origin(origin),
+        Err(Unreadable) => OriginCheck::Forbidden,
+    };
+    let answer = if origin == OriginCheck::Forbidden {
+        forbidden("Pages from this origin may not use this endpoint", "forbidden_origin")
+    } else {
+        next.run(request).await
+    };
+    with_origin(answer, origin)
+}
+
+fn with_origin(mut answer: Response, origin: OriginCheck) -> Response {
     if let OriginCheck::Allowed(origin) = origin
         && let Ok(origin) = HeaderValue::try_from(origin)
     {
@@ -436,11 +700,22 @@ async fn who_may_call(State(app): State<App>, request: Request, next: Next) -> R
     answer
 }
 
+/// The refusal of a request from another machine that has not brought the key.
+fn needs_key() -> Response {
+    let message = "This endpoint needs its key.";
+    let body = errors::error_body(message, "invalid_request_error", "invalid_api_key");
+    let mut answer = json(StatusCode::UNAUTHORIZED, body);
+    answer
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    closing(answer)
+}
+
 /// A header that is there more than once, or is not plain text.
-struct Unreadable;
+pub(super) struct Unreadable;
 
 /// The value of a header that may be there once at most.
-fn only_value(headers: &HeaderMap, name: HeaderName) -> Result<Option<&str>, Unreadable> {
+pub(super) fn only_value(headers: &HeaderMap, name: HeaderName) -> Result<Option<&str>, Unreadable> {
     let mut values = headers.get_all(name).iter();
     match (values.next(), values.next()) {
         (None, _) => Ok(None),
