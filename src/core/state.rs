@@ -33,6 +33,22 @@ pub enum EndpointState {
     Unavailable { port: u16, reason: PortProblem },
 }
 
+/// Why the LAN is not open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LanProblem {
+    Port(PortProblem),
+    /// The key could not be written to its file, so it is not used.
+    KeyNotSaved,
+}
+
+/// Whether the endpoint listens on the LAN, and its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LanView {
+    pub on: bool,
+    pub key: Option<Hidden>,
+    pub problem: Option<LanProblem>,
+}
+
 /// What is wrong with a port, for the user.
 pub fn port_sentence(port: u16, reason: PortProblem) -> String {
     match reason {
@@ -415,6 +431,7 @@ impl HasStarted {
 pub struct Snapshot {
     pub first_run: bool,
     pub endpoint: EndpointState,
+    pub lan: LanView,
     /// Those of the user, in the order in which they were added.
     pub engines: Vec<EngineEntry>,
     pub found: Vec<FoundEngine>,
@@ -443,6 +460,7 @@ impl Snapshot {
         Self {
             first_run: false,
             endpoint: EndpointState::Listening { port: 4010 },
+            lan: LanView { on: false, key: None, problem: None },
             engines: Vec::new(),
             found: Vec::new(),
             adding_engine: false,
@@ -500,6 +518,15 @@ pub enum Command {
     ClearJoinError,
     /// Whether this machine answers for its networks.
     SetSharing(bool),
+    /// Opens the endpoint to the LAN, or closes it. Off keeps the key.
+    #[allow(dead_code)] // the server sends it
+    SetLan(bool),
+    /// Replaces the key that opens the LAN, and the old one stops at once.
+    #[allow(dead_code)] // the server sends it
+    NewLanKey,
+    /// No more requests are let in: those in progress may finish. A waiting update is cancelled.
+    #[allow(dead_code)] // the server sends it
+    FinishUp,
     /// Starts the node again after it has failed.
     RetryNetwork,
     /// Asks GitHub for a newer release now, also with the switch off.

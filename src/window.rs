@@ -65,6 +65,7 @@ pub fn run() {
         after,
         restart: restart.clone(),
         has_started: has_started.clone(),
+        gate: Default::default(),
         clock: Arc::new(clock::local_time),
     };
     let (core, updates) = machine::start(outside, core::inbox());

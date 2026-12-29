@@ -4,6 +4,7 @@
 
 mod activity;
 mod engines;
+mod lan;
 mod machines;
 mod network;
 pub mod state;
@@ -25,9 +26,10 @@ use crate::config::{Config, free_name};
 use crate::engines::{EngineControl, EngineId, News};
 use crate::network::life::{NodeControl, NodeNews, NodeSink};
 use crate::proxy::{
-    self, Endpoint, Gate, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews, ServingCell,
-    Sink, Standing,
+    self, Endpoint, Gate, LanCell, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews,
+    ServingCell, Sink, Standing,
 };
+use lan::Lan;
 use crate::update::restart::After;
 use crate::update::{UpdateControl, UpdateNews, UpdateSink};
 use activity::Requests;
@@ -60,6 +62,10 @@ pub struct CoreDeps {
     pub keys_path: PathBuf,
     /// Where the endpoint reads which engines there are.
     pub serving: ServingCell,
+    /// The file with the key that opens the endpoint to the LAN.
+    pub lan_key_path: PathBuf,
+    /// Where the endpoint reads which key lets LAN clients in.
+    pub lan: LanCell,
     /// What members of the networks are told of this machine.
     pub own: OwnStatus,
     /// Where the endpoint reads whether requests may come in.
@@ -93,6 +99,8 @@ pub struct CoreDeps {
 /// What arrives on the core's inbox.
 enum Msg {
     Command(Command),
+    /// A command whose snapshot is wanted once it has been dealt with.
+    Ask { command: Command, reply: mpsc::Sender<Arc<Snapshot>> },
     /// From the proxy, about a generation request.
     Request(proxy::Event),
     /// From who follows the engines.
@@ -182,6 +190,9 @@ impl Inbox {
 pub struct CoreHandle {
     /// Puts a command on the core's inbox.
     commands: Box<dyn Fn(Command) + Send + Sync>,
+    /// Puts a command on the core's inbox and waits for the snapshot after it.
+    #[allow(dead_code)] // the server asks through it
+    ask: Box<dyn Fn(Command) -> Arc<Snapshot> + Send + Sync>,
     latest: Arc<Mutex<Arc<Snapshot>>>,
     /// Disconnects when the core thread has ended, however it ended.
     ended: mpsc::Receiver<()>,
@@ -205,14 +216,33 @@ pub fn spawn(deps: CoreDeps, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc
             core.run(received, tick);
         })
         .expect("the system can start a thread");
+    let command_messages = messages.clone();
+    let ask_messages = messages;
+    let ask_latest = latest.clone();
     // Fails only if the core has already shut down, when there is nothing left to do.
-    let commands = Box::new(move |cmd| drop(messages.send(Msg::Command(cmd))));
-    (CoreHandle { commands, latest, ended, shutdown_timeout }, receiver)
+    let commands = Box::new(move |cmd| drop(command_messages.send(Msg::Command(cmd))));
+    let ask = Box::new(move |cmd| {
+        let (reply, answer) = mpsc::channel();
+        if ask_messages.send(Msg::Ask { command: cmd, reply }).is_ok()
+            && let Ok(snapshot) = answer.recv()
+        {
+            return snapshot;
+        }
+        ask_latest.lock().unwrap().clone()
+    });
+    (CoreHandle { commands, ask, latest, ended, shutdown_timeout }, receiver)
 }
 
 impl CoreHandle {
     pub fn send(&self, cmd: Command) {
         (self.commands)(cmd);
+    }
+
+    /// Sends `cmd`, and returns the snapshot once the core has dealt with it. If the core has
+    /// ended, returns the last snapshot.
+    #[allow(dead_code)] // the server asks through it
+    pub fn ask(&self, cmd: Command) -> Arc<Snapshot> {
+        (self.ask)(cmd)
     }
 
     pub fn latest(&self) -> Arc<Snapshot> {
@@ -233,8 +263,10 @@ impl CoreHandle {
         let (commands, sent) = mpsc::channel();
         let commands = Box::new(move |cmd| drop(commands.send(cmd)));
         let latest = Arc::new(Mutex::new(Arc::new(snapshot)));
+        let ask_latest = latest.clone();
         let core = Self {
             commands,
+            ask: Box::new(move |_| ask_latest.lock().unwrap().clone()),
             latest,
             ended: mpsc::channel().1, // already disconnected
             shutdown_timeout: Duration::ZERO,
@@ -267,7 +299,9 @@ struct Core {
     networks: Networks,
     node: Arc<dyn NodeControl>,
     serving: ServingCell,
+    lan: Lan,
     own: OwnStatus,
+    gate: Gate,
     may_leave: MayLeave,
     clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
     settings_error: Option<SettingsError>,
@@ -291,6 +325,13 @@ impl Core {
             }
             Err(reason) => EndpointState::Unavailable { port, reason },
         };
+        let mut lan = Lan::new(deps.lan_key_path, deps.endpoint.clone(), deps.lan.clone());
+        if !first_run
+            && config.lan
+            && matches!(endpoint_state, EndpointState::Listening { .. })
+        {
+            lan.open(port);
+        }
         let engines = Engines::new(
             &config.engines,
             deps.keys_path,
@@ -309,6 +350,7 @@ impl Core {
             !first_run,
         );
         let now = Instant::now();
+        let gate = deps.gate.clone();
         let update = Updates::new(UpdateSetup {
             control: deps.update_control,
             gate: deps.gate,
@@ -326,6 +368,7 @@ impl Core {
         let first = Arc::new(Snapshot {
             first_run,
             endpoint: endpoint_state.clone(),
+            lan: lan.view(),
             engines: engines.entries(),
             found: Vec::new(),
             adding_engine: false,
@@ -355,7 +398,9 @@ impl Core {
             networks,
             node: deps.node,
             serving: deps.serving,
+            lan,
             own: deps.own,
+            gate,
             may_leave: deps.may_leave,
             clock: deps.clock,
             settings_error: None,
@@ -378,9 +423,15 @@ impl Core {
         let mut next_tick = Instant::now() + tick;
         loop {
             let mut publish = true;
+            let mut answer = None;
             match inbox.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
                 Ok(Msg::Command(Command::Shutdown)) => return self.shut_down(),
+                Ok(Msg::Ask { command: Command::Shutdown, .. }) => return self.shut_down(),
                 Ok(Msg::Command(cmd)) => self.handle(cmd),
+                Ok(Msg::Ask { command, reply }) => {
+                    self.handle(command);
+                    answer = Some(reply);
+                }
                 Ok(Msg::Request(event)) => {
                     publish = !matches!(event.kind, proxy::EventKind::Progress { .. });
                     let name_of = |peer| self.networks.name_of(peer);
@@ -415,6 +466,10 @@ impl Core {
             }
             if publish {
                 self.publish();
+            }
+            if let Some(reply) = answer {
+                let snapshot = self.latest.lock().unwrap().clone();
+                let _ = reply.send(snapshot);
             }
         }
     }
@@ -463,6 +518,9 @@ impl Core {
                 self.config.sharing = sharing;
                 self.save();
             }
+            Command::SetLan(on) => self.set_lan(on),
+            Command::NewLanKey => self.new_lan_key(),
+            Command::FinishUp => self.finish_up(),
             Command::RetryNetwork => self.networks.retry(Instant::now()),
             Command::CheckForUpdate => self.update.check(),
             Command::InstallUpdate => self.update.install(),
@@ -470,6 +528,44 @@ impl Core {
             Command::DismissUpdate => self.update.dismiss(),
             Command::Shutdown => unreachable!("the loop ends on Shutdown"),
         }
+    }
+
+    /// Opens or closes the LAN. The switch is written after the port is open.
+    fn set_lan(&mut self, on: bool) {
+        if self.first_run {
+            return;
+        }
+        if on {
+            if self.lan.is_on() {
+                if !self.config.lan {
+                    self.config.lan = true;
+                    self.save();
+                }
+                return;
+            }
+            if self.lan.open(self.config.port) && !self.config.lan {
+                self.config.lan = true;
+                self.save();
+            }
+        } else {
+            self.lan.close();
+            if self.config.lan {
+                self.config.lan = false;
+                self.save();
+            }
+        }
+    }
+
+    fn new_lan_key(&mut self) {
+        if !self.first_run {
+            self.lan.replace_key();
+        }
+    }
+
+    fn finish_up(&mut self) {
+        self.update.finish_up();
+        self.own.set_leaving(true);
+        self.gate.close();
     }
 
     /// Writes `failed_update` when the update state changed it. Says whether it did.
@@ -551,6 +647,9 @@ impl Core {
         if let Some(serve) = listener {
             serve();
             self.endpoint_state = EndpointState::Listening { port: new.port };
+            if !self.first_run && self.config.lan {
+                self.lan.open(new.port);
+            }
         }
         self.config.display_name = new.display_name.trim().into();
         self.config.port = new.port;
@@ -597,6 +696,7 @@ impl Core {
         Snapshot {
             first_run: self.first_run,
             endpoint: self.endpoint_state.clone(),
+            lan: self.lan.view(),
             engines: self.engines.entries(),
             found: self.engines.found(),
             adding_engine: self.engines.is_adding(),

@@ -2,7 +2,7 @@
 //! first and ends. Windows finds that window by process id; Linux asks the first copy over a Unix
 //! socket in the folder, handing over the desktop's activation token.
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(feature = "window", test)))]
 mod socket;
 
 use std::fs::{self, TryLockError};
@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use crate::app_name;
 use crate::file_lock::FileLock;
-#[cfg(target_os = "linux")]
-pub use socket::{Request, show_window};
+#[cfg(all(target_os = "linux", feature = "window"))]
+pub use socket::Request;
+#[cfg(all(target_os = "linux", any(feature = "window", test)))]
+pub use socket::show_window;
 
 /// Whoever has it locked is the copy that runs with the settings folder it is in. It stays there.
 const LOCK_FILE: &str = "app.lock";
@@ -27,7 +29,7 @@ const TRY_EVERY: Duration = Duration::from_millis(100);
 pub struct Instance {
     _lock: FileLock,
     /// Where this copy listens for a second one.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", any(feature = "window", test)))]
     dir: std::path::PathBuf,
 }
 
@@ -53,7 +55,7 @@ pub fn start(dir: &Path, mut show: impl FnMut(u32) -> bool, wait: Duration) -> S
                 }
                 return Start::First(Some(Instance {
                     _lock: lock,
-                    #[cfg(target_os = "linux")]
+                    #[cfg(all(target_os = "linux", any(feature = "window", test)))]
                     dir: dir.to_path_buf(),
                 }));
             }

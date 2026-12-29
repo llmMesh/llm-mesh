@@ -459,6 +459,21 @@ impl Updates {
         }
     }
 
+    /// Cancels what is downloading or waiting to be installed, without opening the gate: the
+    /// program is finishing up and does not let requests in again.
+    pub fn finish_up(&mut self) {
+        match self.line {
+            Some(UpdateLine::Downloading { version, .. })
+            | Some(UpdateLine::Waiting { version }) => {
+                let version = self.available.as_ref().map_or(version, |release| release.version);
+                self.stop_fetch();
+                self.waiting_awake = Duration::ZERO;
+                self.line = Some(UpdateLine::Found { version });
+            }
+            _ => {}
+        }
+    }
+
     pub fn cancel(&mut self) {
         match self.line {
             Some(UpdateLine::Downloading { version, .. }) => {

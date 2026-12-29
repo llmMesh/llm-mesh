@@ -61,6 +61,9 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         had closed it for the new one)
   - [x] a fifth, seen on the PC: `no_server_and_no_stranger_is_told_an_address_of_this_machine` took a stranger's own
         address for one of the node, when it had the same number at the other protocol (2026-12-29)
+  - [ ] that same test failed once more after its repair, when the whole suite ran in many parts at once: a stranger
+        had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
+        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.

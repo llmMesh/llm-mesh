@@ -36,6 +36,17 @@ impl Gate {
         Some(Passing { gate: self.0.clone() })
     }
 
+    /// Closes the gate now: no new request gets in, and those in progress still count.
+    pub fn close(&self) {
+        self.lock().closed = true;
+    }
+
+    /// How many requests are in progress.
+    #[allow(dead_code)] // the server waits for the count when it stops
+    pub fn in_progress(&self) -> usize {
+        self.lock().passing
+    }
+
     /// `true`: nothing is in progress, and from now on nothing gets in.
     pub fn close_if_idle(&self) -> bool {
         let mut state = self.lock();

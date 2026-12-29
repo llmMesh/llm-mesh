@@ -139,19 +139,19 @@ impl Gate { pub fn close(&self); pub fn in_progress(&self) -> usize }
 Outside { .., pub gate: Gate }
 ```
 
-- [ ] `lan-key.json` (`{"key":"sk-…"}`) through `private_file::{Contents, Store}`. The first `SetLan(true)` makes the key;
+- [x] `lan-key.json` (`{"key":"sk-…"}`) through `private_file::{Contents, Store}`. The first `SetLan(true)` makes the key;
       saved first, then the cell, then the port, then `config.lan`. Not saved: the LAN stays closed, `KeyNotSaved`.
-- [ ] At the start with `lan` on: the same, and a failure leaves `127.0.0.1` listening and `problem` set; `config.lan` stays on.
-- [ ] A change of the port with the LAN on opens the LAN at the new one.
-- [ ] `on` is true only while the LAN is really open. `SetLan(false)` keeps the key, empties the cell, closes the LAN.
-- [ ] `FinishUp`: `own.set_leaving(true)` and `gate.close()`; an update that waits is cancelled first and does not open the
+- [x] At the start with `lan` on: the same, and a failure leaves `127.0.0.1` listening and `problem` set; `config.lan` stays on.
+- [x] A change of the port with the LAN on opens the LAN at the new one.
+- [x] `on` is true only while the LAN is really open. `SetLan(false)` keeps the key, empties the cell, closes the LAN.
+- [x] `FinishUp`: `own.set_leaving(true)` and `gate.close()`; an update that waits is cancelled first and does not open the
       gate again.
-- [ ] `ask` uses a message of its own behind the command, not a field of `Command`. If the core has ended it returns the
+- [x] `ask` uses a message of its own behind the command, not a field of `Command`. If the core has ended it returns the
       last snapshot.
-- [ ] Tests: old `config.json` without `lan` reads as off; each order above with the fakes; the key is the same after off and
+- [x] Tests: old `config.json` without `lan` reads as off; each order above with the fakes; the key is the same after off and
       on and after a new start; `NewLanKey` changes it and the file; the key is in no `Debug` of `Snapshot` or `Command`; during
       first run nothing happens; `ask(JoinNetwork)` with a wrong code has `join_error` in what it returns.
-- [ ] Commit "The core opens the LAN, keeps its key and finishes up".
+- [x] Commit "The core opens the LAN, keeps its key and finishes up".
 
 ### Task 4: arguments, settings folder, one at a time
 

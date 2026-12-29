@@ -165,6 +165,7 @@ impl Machine {
             look_for_updates: true,
             failed_update: None,
             engines,
+            lan: false,
         };
         config.save_to(&config_dir.join("config.json")).unwrap();
 
@@ -185,6 +186,7 @@ impl Machine {
             after: None,
             restart: RestartCell::default(),
             has_started: HasStarted::default(),
+            gate: Default::default(),
             clock: Arc::new(|| TimeOfDay { hour: 9, minute: 41, second: 7 }),
         };
         let inbox = Inbox::watched(Arc::new(move |news| {

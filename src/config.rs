@@ -31,6 +31,9 @@ pub struct Config {
     /// The version that failed to run or to start, not offered in the line again.
     #[serde(default)]
     pub failed_update: Option<String>,
+    /// Whether the endpoint also listens on the LAN.
+    #[serde(default)]
+    pub lan: bool,
     /// In the order of the list. Their keys are in a file of their own.
     #[serde(default, deserialize_with = "usable_engines")]
     pub engines: Vec<SavedEngine>,
@@ -128,6 +131,7 @@ impl Config {
             look_for_updates: true,
             failed_update: None,
             engines: Vec::new(),
+            lan: false,
         }
     }
 
@@ -172,6 +176,7 @@ mod tests {
     fn defaults_use_port_4010_and_no_engine() {
         let c = Config::defaults();
         assert_eq!((c.port, c.engines), (4010, vec![]));
+        assert!(!c.lan);
     }
 
     #[test]
@@ -187,6 +192,7 @@ mod tests {
             look_for_updates: false,
             failed_update: Some("0.3.0".into()),
             engines: vec![SavedEngine { address: "nas:8080".into(), name: "vLLM".into() }],
+            lan: true,
         };
         c.save_to(&p).unwrap(); // creates parent folders
         assert_eq!(Config::load_from(&p), Loaded::Config(c));
@@ -217,8 +223,18 @@ mod tests {
             look_for_updates: true,
             failed_update: None,
             engines: Vec::new(),
+            lan: false,
         };
         assert_eq!(load(json), Loaded::Config(expected));
+    }
+
+    #[test]
+    fn a_config_from_before_the_lan_switch_has_it_off() {
+        let json = r#"{ "display_name": "Ada", "port": 5000, "sharing": true,
+            "port_mapping": true, "overflow": false, "look_for_updates": true }"#;
+        let Loaded::Config(config) = load(json) else { panic!("{json}") };
+        assert!(!config.lan);
+        assert!(!Config::defaults().lan);
     }
 
     #[test]
