@@ -147,6 +147,12 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [ ] The owner, once: turn on immutable releases on GitHub, and two-step sign-in for every account that can
         publish (the design's "Releases"). Neither is needed for the app to work.
 
+- [ ] M12 LLM Mesh on a server, without a window (design `docs/superpowers/specs/2026-12-29-server-cli-design.md`, plan
+      `docs/superpowers/plans/2026-12-29-server-cli.md`).
+  - [x] Outline approved by the owner, who asked for plan and implementation to follow.
+  - [ ] Tasks 1 to 10 of the plan, written by omp and read by Opus.
+  - [ ] Task 11: seen for real on Linux and Windows, the whole branch read, and the owner's word on the merge.
+
 ## M1 follow-ups
 
 Found in the M1 review and deliberately left. Each has the milestone that takes it.

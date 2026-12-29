@@ -90,6 +90,11 @@ llm-mesh-server version | help
 - `--config-dir`, else `LLM_MESH_CONFIG_DIR`, else the folder `config` beside the program (its real place, links followed).
   Created with mode 0700 on Linux. The files are those of the app, so that a folder can be used by either.
 - If the folder cannot be made or written to, `run` ends with code 1, names the folder and points to `--config-dir`.
+- On Windows a settings folder that `run` makes is closed to the computer's other accounts: only its user, administrators
+  and SYSTEM get in. `C:\llm-mesh` would let everybody read the codes. A folder that is there already is left as it is.
+- **A settings file that is there and cannot be read, or is damaged, stops the start** with code 1 and its name, and is not
+  touched *(my call)*. The app moves such a file away and starts anew; here nobody would see that the server is in no
+  network any more, and one `run` as root would be enough for it.
 - There is no first run to click through: the name is the computer's name, else `server`; the rest is as in the app. No
   engine is used before `engine add` (owner's rule of 2026-12-26).
 - **One at a time.** The server that finds the folder in use waits up to 10 s for the other to close, then ends with code 1
@@ -104,7 +109,19 @@ llm-mesh-server version | help
   other computers, is the first of its name, and lets in the server's account, administrators, SYSTEM and, for a service,
   the user who installed it. So nobody needs an elevated console for daily commands.
 - One JSON line each way, at most 64 KB; the server gives the text to print and the exit code. A client has 10 s to send its
-  line. Requests are handled one after the other. A command waits up to 30 s for its answer, `stop` up to 150 s.
+  line. Commands that change something are handled one after the other; `status` and `stop` wait for nobody. A command waits
+  up to 30 s for its answer, `stop` up to 150 s.
+- It is open from the start on, before the update. Until the core runs, `status` says what the server is doing ("Starting:
+  looking for a new version") and commands other than `stop` get "The server is still starting. Try again in a moment."
+  While it stops, `status` says how many requests are left. A second `stop` waits along with the first.
+- `network create` and `network invite` wait up to 20 s for the address of this server, which belongs in the invitation. If
+  it is not known by then, they print the invitation without it and say on standard error that it works, and that
+  `network invite` gives a better one later.
+
+## Left alone
+
+If the endpoint's port is taken, or the node has failed, the server stays up, says so in the log and in `status`, and tries
+again every 30 s and every 60 s *(my call: an exit would look like a failed update, and nobody is there to press Retry)*.
 - Request and answer hold secrets: they are never logged, and their `Debug` hides them.
 
 ## Stopping
@@ -130,23 +147,26 @@ A version that failed here (`failed_update`) is not tried again. Builds with deb
 address of a stand-in is built in *(my call: a build in progress would replace itself)*.
 
 **How.**
-1. The lock of the settings folder is held throughout.
+1. The lock of the settings folder is held up to the hand-over in step 5. The new program takes it anew.
 2. GitHub has 10 s to answer, the download 5 minutes in all. If either fails, or the program's folder cannot be written to,
    the log says so and the server starts with the version it has.
-3. Size, SHA-256 and `--self-check` as in the app. Then the program is swapped as in the app; on Linux the new file keeps
-   the mode of the old one.
+3. Size, SHA-256 and `--self-check` as in the app; on Linux the new file gets the mode of the old one before that. Then the
+   program is swapped as in the app.
 4. `update.json` in the settings folder is written before the swap: from, to, and how often the new one was started.
    Without it there is no swap.
 5. The new program takes over. Linux: `exec`, same process id, same arguments. Windows in a console: the old process starts
    the new one in the same console, waits, and passes on its exit code. Windows service: the process ends with an error
    and Windows starts the service again after 5 s, which leaves an entry in the event log.
 6. The new one counts its starts in `update.json`. Once it has run for 60 s, or is stopped in an orderly way before that,
-   the note is removed, and `.old` too.
+   the note is removed. `.old` goes then or, while the old process still waits in a Windows console, at a later start.
 7. **Going back.** If it is started for the fourth time and never got that far, it puts `.old` back, remembers the version
    as failed, and hands over to the old one in the same way. *(my call: four, so that a power cut or two is no failure)*
-   It needs something that starts it again, systemd or Windows' services; in a console that is the user.
+   It needs something that starts it again, systemd or Windows' services; in a console that is the user. Windows refuses a
+   rename over a running program, so it goes as in the swap: a hard link `.failed` to the running one first, or two renames
+   where there are no hard links. `.failed` is deleted at a later start.
 
 The service must therefore be able to write to the program's folder. The systemd file and `service install` see to it.
+The path of the program is read once, at the start: on Linux it is no longer right after the swap.
 
 **Limits.** A new version that ends before it reads `update.json` is caught by the self-check only. GitHub is trusted, as
 decided on 2026-12-28; here nobody clicks, so a bad release reaches every server at its next start.
@@ -167,7 +187,11 @@ decided on 2026-12-28; here nobody clicks, so a bad release reaches every server
 - At most 48 of the 64 connections may be the LAN's, so that programs on the server always get in.
 - The key never leaves for an engine or a member: the endpoint already sends neither `Authorization` nor other headers on;
   a test covers `x-api-key`.
-- If the wider address cannot be opened, the narrower one is opened again and the command says why.
+- **Windows** lets one program have `127.0.0.1` and another `0.0.0.0` at the same port. So there the narrow listener stays and
+  the wide one is opened beside it. On Linux the narrow one is closed, and only then the wide one opened. If the wide one
+  cannot be opened, the command says why and all is as before.
+- Switch and key are looked at for each request, not only for each connection: after `lan off` or `new-key` a LAN connection
+  that is still open gets no further answer. One that is running is finished.
 - The app with a window, given such a folder, listens in the same way *(my call: the switch belongs to the settings)*.
 - **The documentation warns:** HTTP is not encrypted; on a rented server `0.0.0.0` can be the whole internet; and a reverse
   proxy on the same computer makes everybody look local, so it must check who comes in.
@@ -177,10 +201,15 @@ decided on 2026-12-28; here nobody clicks, so a bad release reaches every server
 - `service install [--config-dir PATH]`, from an elevated console, else it says so and ends with code 1. Name
   `LlmMeshServer`, shown as "LLM Mesh server", started with Windows, account `NT SERVICE\LlmMeshServer`: no
   password, few rights. It starts at once.
-- It grants that account, with `icacls`, the right to change: the program and `licenses.txt`, new files in the program's
-  folder itself (not what else is in it), and the settings folder with all in it.
+- **The program needs a folder of its own:** with anything in it but the program's files and the settings, `install`
+  refuses and says so. For the folder and all in it, now and later, `install` sets who gets in: the service's account, the
+  installing user, administrators and SYSTEM, and nobody else. Else any account of the computer could read the codes and
+  replace the program; and rights on the one file would be gone after the first update.
+- A `--config-dir` elsewhere is only opened to the service's account in addition.
 - Windows starts it again 5 s after a failure, also after an exit with an error. For a shutdown it asks for 150 s.
-- A second `install` says that it is installed. `remove` stops it, deletes it and takes the rights back; the settings stay.
+- A second `install` says that it is installed. `remove` stops it, deletes it and takes its account's rights
+  away; the settings stay, and so does the closed folder.
+- It reports to Windows that it runs before it looks for an update, which can take minutes.
 - The service runs the hidden command `service-run`. Started by hand, it explains itself and ends.
 - `service` on Linux: "On Linux, systemd does this: see llm-mesh-server.service in the archive."
 - The firewall is not touched; the documentation has the command.
@@ -254,5 +283,5 @@ key, a prompt, an answer, a name or address of a friend.
 - **The program itself,** started by a test with a settings folder of its own: status, settings, stop, a second copy.
 - **For real,** in `reports/Server checks.md`: Linux in a sandbox without graphical libraries, with an update from a
   stand-in, and under systemd where one is at hand; Windows' service in a disposable Windows, not on the owner's PC:
-  install, commands from an ordinary console, update, crash, stop during an answer, remove. Two servers that meet in a
+  install, commands from an ordinary console, two updates in a row, going back, crash, stop during an answer, remove. Two servers that meet in a
   network, one asking the other.
