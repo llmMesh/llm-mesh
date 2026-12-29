@@ -1,5 +1,5 @@
-//! Tells the user why the window did not open, when the app was started from the menu and has no
-//! terminal to write to.
+//! Tells the user why the window did not open, or that a server has its settings folder, when the
+//! app was started from the menu and has no terminal to write to.
 
 use std::sync::mpsc;
 use std::thread;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use notify_rust::{Notification, Urgency};
 
 use crate::app_name;
+use crate::instance::SERVER_IN_USE;
 
 /// How long the notification may take before the app goes on.
 const LIMIT: Duration = Duration::from_secs(5);
@@ -17,6 +18,25 @@ pub(super) fn show() {
     if !in_time(LIMIT, || notification().show()) {
         eprintln!("ui: the notification that the window cannot be opened was not shown");
     }
+}
+
+/// Tells the user that a server runs with the settings that this copy was started with.
+pub(crate) fn server_in_use() {
+    if !in_time(LIMIT, || server_notification().show()) {
+        eprintln!("ui: the notification that the server uses these settings was not shown");
+    }
+}
+
+/// The notification that a server has the settings folder.
+fn server_notification() -> Notification {
+    let mut notification = Notification::new();
+    notification
+        .appname(app_name::DISPLAY)
+        .icon(app_name::DIR_UNIX)
+        .summary(app_name::DISPLAY)
+        .body(SERVER_IN_USE)
+        .urgency(Urgency::Critical);
+    notification
 }
 
 /// The notification: the command comes first, because GNOME shows only the first line at a glance.
@@ -57,6 +77,14 @@ mod tests {
     use notify_rust::Hint;
 
     use super::*;
+
+    #[test]
+    fn the_server_notification_has_the_sentence() {
+        let notification = server_notification();
+        assert_eq!(notification.summary, app_name::DISPLAY);
+        assert_eq!(notification.body, SERVER_IN_USE);
+        assert!(notification.hints.contains(&Hint::Urgency(Urgency::Critical)));
+    }
 
     #[test]
     fn the_first_line_of_the_body_is_the_command() {

@@ -177,19 +177,19 @@ pub fn start_server(dir: &Path, wait: Duration) -> Result<Instance, Holder>;
 Start::ServerRuns                                      // new, for the window
 ```
 
-- [ ] `parse` as in the spec's table; no argument is `Run`; `--config-dir` anywhere; `help` prints that table.
-- [ ] Tests of `parse`: every line of the table; a missing, a surplus and an unknown argument for each; port 0, 1023, 65536;
+- [x] `parse` as in the spec's table; no argument is `Run`; `--config-dir` anywhere; `help` prints that table.
+- [x] Tests of `parse`: every line of the table; a missing, a surplus and an unknown argument for each; port 0, 1023, 65536;
       an invitation after `join`, `network`, nothing and `--name` leaves no trace in what is printed (run the real program too).
       `join <text>` gets the spec's sentence.
-- [ ] `of`: option, then `LLM_MESH_CONFIG_DIR`, then `config` beside `program`.
-- [ ] `make_ready`: 0700 on Linux; on Windows a folder that it makes gets a protected list of rights (this user,
+- [x] `of`: option, then `LLM_MESH_CONFIG_DIR`, then `config` beside `program`.
+- [x] `make_ready`: 0700 on Linux; on Windows a folder that it makes gets a protected list of rights (this user,
       administrators, SYSTEM, inherited by what is in it). Then `config.json`, `networks.json`, `engine-keys.json`,
       `lan-key.json`, `friends.json`, `friend-names.json`: one that is there and cannot be read or understood is named, and stays
       byte for byte. Tests for each, also for a file in place of the folder, and that the rights on Windows are only these three.
-- [ ] `app.pid` says `<id> server` for a server. A window that finds that ends after the message box or notification "The
+- [x] `app.pid` says `<id> server` for a server. A window that finds that ends after the message box or notification "The
       server is using these settings. Stop it first, with: llm-mesh-server stop". Two windows as before; an older window's file
       as before. The server waits 10 s, then ends with 1 and the sentence for that `Holder`.
-- [ ] Commit "Server: arguments, its settings folder, and one copy at a time".
+- [x] Commit "Server: arguments, its settings folder, and one copy at a time".
 
 ### Task 5: the way in
 

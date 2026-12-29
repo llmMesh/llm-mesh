@@ -41,6 +41,13 @@ pub fn run() {
             update::restart::Started::new().say();
             return;
         }
+        Start::ServerRuns => {
+            #[cfg(windows)]
+            say_server_runs();
+            #[cfg(target_os = "linux")]
+            ui::server_in_use();
+            return;
+        }
     };
     let restart = RestartCell::default();
     let has_started = HasStarted::default();
@@ -92,5 +99,24 @@ pub fn run() {
     drop(instance);
     if let Some(restart) = restart {
         restart.go();
+    }
+}
+
+/// Says that a server has the settings folder, in a message box.
+#[cfg(windows)]
+fn say_server_runs() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONINFORMATION, MB_OK, MessageBoxW,
+    };
+
+    let wide = |text: &str| -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    };
+    let text = wide(instance::SERVER_IN_USE);
+    let caption = wide(crate::app_name::DISPLAY);
+    // SAFETY: both strings are NUL-terminated and live until the call returns; no window owner is
+    // given, so the box is not tied to one.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONINFORMATION);
     }
 }

@@ -14,7 +14,7 @@ use crate::proxy::{Endpoint, LanCell, LanKey};
 
 /// The key as it stands in `lan-key.json`.
 #[derive(Clone, PartialEq, Eq)]
-struct SavedKey(LanKey);
+pub(crate) struct SavedKey(LanKey);
 
 #[derive(Serialize)]
 struct Written<'a> {

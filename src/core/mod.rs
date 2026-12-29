@@ -5,6 +5,7 @@
 mod activity;
 mod engines;
 mod lan;
+pub(crate) use lan::SavedKey;
 mod machines;
 mod network;
 pub mod state;
