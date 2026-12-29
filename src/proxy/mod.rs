@@ -10,6 +10,7 @@ mod contract;
 mod conversation;
 mod elsewhere;
 mod errors;
+mod gate;
 mod generate;
 mod members;
 mod origin;
@@ -30,6 +31,7 @@ pub use contract::{
     NotReached, Opened, Outcome, OwnStatus, PeerNews, PeerStream, Peers, PeersLink, PortProblem,
     RequestId, ServedEngine, Server, ServingCell, Sink,
 };
+pub use gate::Gate;
 pub use generate::shortened;
 pub use queue::Standing;
 pub use socket::Io;

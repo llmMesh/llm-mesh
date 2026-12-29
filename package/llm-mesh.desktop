@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LLM Mesh
+Comment=Share the AI models on your computers with friends, with no server in between
+Exec=llm_mesh
+Icon=llm-mesh
+Terminal=false
+Categories=Network;P2P;
+StartupWMClass=llm-mesh

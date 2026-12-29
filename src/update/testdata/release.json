@@ -1,0 +1,41 @@
+{
+  "url": "https://api.github.com/repos/llmMesh/llm-mesh/releases/501461601",
+  "html_url": "https://github.com/llmMesh/llm-mesh/releases/tag/v0.1.0",
+  "id": 501461601,
+  "tag_name": "v0.1.0",
+  "target_commitish": "main",
+  "name": "LLM Mesh 0.1.0",
+  "draft": false,
+  "immutable": false,
+  "prerelease": false,
+  "created_at": "2026-12-28T20:45:19Z",
+  "published_at": "2026-12-28T20:57:58Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/llmMesh/llm-mesh/releases/assets/960832311",
+      "id": 960832311,
+      "name": "llm-mesh-v0.1.0-windows-x64.zip",
+      "label": "",
+      "content_type": "application/zip",
+      "state": "uploaded",
+      "size": 15245937,
+      "digest": "sha256:4253a541795a90c327c1c3470314f03f0058a0611e620350334694be51d6ea3e",
+      "download_count": 5,
+      "created_at": "2026-12-28T20:53:46Z",
+      "browser_download_url": "https://github.com/llmMesh/llm-mesh/releases/download/v0.1.0/llm-mesh-v0.1.0-windows-x64.zip"
+    },
+    {
+      "url": "https://api.github.com/repos/llmMesh/llm-mesh/releases/assets/960840509",
+      "id": 960840509,
+      "name": "llm-mesh-v0.1.0-windows-x64.zip.sha256",
+      "label": "",
+      "content_type": "application/octet-stream",
+      "state": "uploaded",
+      "size": 98,
+      "digest": "sha256:14ec65ef52ad9cdd6568b3d15a44b9c8e9e134bfeb811b5bfdec687ed1349c36",
+      "download_count": 2,
+      "created_at": "2026-12-28T20:55:35Z",
+      "browser_download_url": "https://github.com/llmMesh/llm-mesh/releases/download/v0.1.0/llm-mesh-v0.1.0-windows-x64.zip.sha256"
+    }
+  ]
+}

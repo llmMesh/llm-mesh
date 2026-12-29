@@ -37,6 +37,7 @@ use super::contract::{
     ServingCell, Sink,
 };
 use super::errors;
+use super::gate::Gate;
 use super::generate::{came_back, generate};
 use super::members;
 use super::origin::{OriginCheck, check_origin, host_allowed};
@@ -84,6 +85,9 @@ pub struct Limits {
     pub member_stall: Duration,
     /// How long what a client still sends is discarded once it has its last answer.
     pub drain: Duration,
+    /// How long, after `drain`, a member's stream is kept for a pass when the member has not
+    /// closed its end yet: as long as `ACCEPTER_LINGERS` in `mesh-net` holds its connection.
+    pub linger_after_drain: Duration,
     /// How long an engine may take to say what it has loaded, just before a member's request goes to
     /// it, connecting included.
     pub second_look: Duration,
@@ -112,6 +116,7 @@ impl Limits {
         write_stall: Duration::from_secs(30),
         member_stall: Duration::from_secs(60),
         drain: Duration::from_secs(1),
+        linger_after_drain: Duration::from_secs(30),
         second_look: Duration::from_secs(5),
         error_text: Duration::from_secs(3),
         member_answer: 64 * 1024 * 1024,
@@ -152,6 +157,7 @@ pub struct Wiring {
     pub members: MembersCell,
     pub events: Sink,
     pub news: NewsSink,
+    pub gate: Gate,
 }
 
 /// Starts the thread `proxy` with its runtime. Serves nothing until a listener is opened
@@ -335,6 +341,7 @@ pub struct App {
     pub members: MembersCell,
     pub events: Sink,
     pub news: NewsSink,
+    pub gate: Gate,
     /// The way to the members, while there is one.
     pub link: LinkCell,
     /// Which member has which conversation. It outlives the link: a member is the same on the next.
@@ -352,7 +359,7 @@ pub struct App {
 
 impl App {
     pub fn new(wiring: Wiring, limits: Limits) -> Self {
-        let Wiring { serving, own, may_leave, members, events, news } = wiring;
+        let Wiring { serving, own, may_leave, members, events, news, gate } = wiring;
         let bodies = Bodies::new(limits.bodies);
         Self {
             serving,
@@ -361,6 +368,7 @@ impl App {
             members,
             events,
             news,
+            gate,
             link: LinkCell::default(),
             remembered: Arc::default(),
             limits,

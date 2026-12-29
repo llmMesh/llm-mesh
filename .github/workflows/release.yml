@@ -1,4 +1,5 @@
-# Push a tag such as v0.1.0: the zip is built and put in a draft release. A person publishes it.
+# Push a tag such as v0.1.0: the zip and the Linux archive are built and put in a draft release. A person publishes it
+# once all the jobs have ended, for the Linux archive comes last.
 name: Release
 
 on:
@@ -18,8 +19,67 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Tag is the version in Cargo.toml
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Only the [package] section's own name and version: dependencies have version lines too.
+          $name = $null
+          $version = $null
+          $inPackage = $false
+          foreach ($line in Get-Content Cargo.toml) {
+            $line = $line.Trim()
+            if ($line -cmatch '^\[(.+)\]$') {
+              if ($inPackage) { break }
+              $inPackage = $Matches[1].Trim() -ceq 'package'
+              continue
+            }
+            if (-not $inPackage) { continue }
+            if ($line -cmatch '^name\s*=\s*"([^"]+)"') { $name = $Matches[1] }
+            elseif ($line -cmatch '^version\s*=\s*"([^"]+)"') { $version = $Matches[1] }
+          }
+          if ($name -cne 'llm_mesh' -or -not $version) {
+            throw "Cargo.toml: expected a [package] named llm_mesh with a version, found name '$name' and version '$version'."
+          }
+          $expected = "v$version"
+          if ($env:TAG -cne $expected) {
+            throw "Tag mismatch: expected '$expected' from Cargo.toml, got '$env:TAG'."
+          }
       - run: rustup toolchain install 1.100.0 --profile minimal --no-self-update && rustup default 1.100.0
       - run: cargo build --release --locked -p llm_mesh
+      - name: Self-check the built program
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The step above made the tag v<version>.
+          $expected = $env:TAG.Substring(1)
+          $exe = 'target/release/llm_mesh.exe'
+          $out = Join-Path ([System.IO.Path]::GetTempPath()) "llm-mesh-self-check-$PID.txt"
+          Remove-Item $out -ErrorAction SilentlyContinue
+          # PowerShell does not wait for a windowed program by itself: hold the process and wait
+          # on it, at most 60 seconds.
+          $process = Start-Process -FilePath $exe -ArgumentList '--self-check' -PassThru -NoNewWindow -RedirectStandardOutput $out
+          # Older PowerShell gives no exit code unless the handle has been read.
+          $null = $process.Handle
+          if (-not $process.WaitForExit(60000)) {
+            $process.Kill()
+            $process.WaitForExit()
+            throw "Self-check: $exe did not end within 60 seconds."
+          }
+          $code = $process.ExitCode
+          $text = ''
+          if (Test-Path $out) {
+            $raw = Get-Content $out -Raw
+            if ($raw) { $text = $raw.Trim() }
+          }
+          Remove-Item $out -ErrorAction SilentlyContinue
+          if ($code -ne 0 -or $text -cne $expected) {
+            throw "Self-check mismatch: expected exit code 0 and version '$expected', got exit code $code and '$text'."
+          }
       - run: python tools/licenses.py licenses.txt
       - name: Zip and draft release
         shell: pwsh
@@ -33,3 +93,48 @@ jobs:
           "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip`n" | Set-Content "$zip.sha256" -NoNewline
           gh release create $env:TAG $zip "$zip.sha256" --draft --generate-notes --title $env:TAG --verify-tag
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # A program needs the glibc of the system it was built on, or a newer one.
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends gcc g++ pkg-config libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev ca-certificates curl python3
+      - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: cargo build --release --locked -p llm_mesh
+      - run: bash tools/linux-archive.sh "$TAG"
+        env:
+          TAG: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: llm-mesh-linux
+          path: |
+            llm-mesh-*.tar.gz
+            llm-mesh-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: llm-mesh-linux
+      - name: Upload to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" llm-mesh-*.tar.gz llm-mesh-*.tar.gz.sha256

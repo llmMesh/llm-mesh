@@ -1,5 +1,9 @@
 //! One copy of the app at a time for one settings folder: a second one shows the window of the
-//! first and ends.
+//! first and ends. Windows finds that window by process id; Linux asks the first copy over a Unix
+//! socket in the folder, handing over the desktop's activation token.
+
+#[cfg(target_os = "linux")]
+mod socket;
 
 use std::fs::{self, TryLockError};
 use std::path::Path;
@@ -9,6 +13,8 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use crate::app_name;
 use crate::file_lock::FileLock;
+#[cfg(target_os = "linux")]
+pub use socket::{Request, show_window};
 
 /// Whoever has it locked is the copy that runs with the settings folder it is in. It stays there.
 const LOCK_FILE: &str = "app.lock";
@@ -20,18 +26,21 @@ const TRY_EVERY: Duration = Duration::from_millis(100);
 /// Keeps other copies out while it is there.
 pub struct Instance {
     _lock: FileLock,
+    /// Where this copy listens for a second one.
+    #[cfg(target_os = "linux")]
+    dir: std::path::PathBuf,
 }
 
 pub enum Start {
     /// This copy is to run. Without an `Instance` nothing keeps others out.
     First(Option<Instance>),
-    /// Another copy runs, and its window was shown.
+    /// Another copy runs, and its window was brought to the front.
     Shown,
 }
 
-/// Decides whether this copy is to run with the settings folder `dir`. `show` brings the window of
-/// a process to the front, and says whether it has one. A copy without a window is about to have
-/// one, or closing: that is waited for, up to `wait`.
+/// Decides whether this copy is to run with the settings folder `dir`. `show` is given the other
+/// copy's id, brings its window to the front, and says whether it has one. A copy without a window
+/// is about to have one, or closing: that is waited for, up to `wait`.
 pub fn start(dir: &Path, mut show: impl FnMut(u32) -> bool, wait: Duration) -> Start {
     let (lock_path, id_path) = (dir.join(LOCK_FILE), dir.join(ID_FILE));
     let until = Instant::now() + wait;
@@ -42,7 +51,11 @@ pub fn start(dir: &Path, mut show: impl FnMut(u32) -> bool, wait: Duration) -> S
                     // This copy runs all the same. The next one waits in vain, and starts too.
                     eprintln!("instance: cannot write {}: {e}", id_path.display());
                 }
-                return Start::First(Some(Instance { _lock: lock }));
+                return Start::First(Some(Instance {
+                    _lock: lock,
+                    #[cfg(target_os = "linux")]
+                    dir: dir.to_path_buf(),
+                }));
             }
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Error(e)) => {
@@ -63,9 +76,10 @@ pub fn start(dir: &Path, mut show: impl FnMut(u32) -> bool, wait: Duration) -> S
     }
 }
 
-/// Brings the app's window of the process `id` to the front, and says whether it has one.
+/// Brings the window of the copy that runs with the settings folder `dir` to the front, and says
+/// whether it has one. On Windows that is the process `id`.
 #[cfg(windows)]
-pub fn show_window(id: u32) -> bool {
+pub fn show_window(_dir: &Path, id: u32) -> bool {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -120,12 +134,6 @@ pub fn show_window(id: u32) -> bool {
     true
 }
 
-/// Not built: a second copy waits, and then starts.
-#[cfg(not(windows))]
-pub fn show_window(_id: u32) -> bool {
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use tempfile::tempdir;
@@ -133,7 +141,7 @@ mod tests {
     use super::*;
 
     /// Longer than any of these takes.
-    const PATIENCE: Duration = Duration::from_secs(20);
+    pub(super) const PATIENCE: Duration = Duration::from_secs(20);
 
     fn no_window(_: u32) -> bool {
         false
@@ -144,7 +152,7 @@ mod tests {
     }
 
     /// The first copy with `dir`, which must get it.
-    fn first(dir: &Path) -> Instance {
+    pub(super) fn first(dir: &Path) -> Instance {
         match start(dir, unasked, PATIENCE) {
             Start::First(Some(instance)) => instance,
             Start::First(None) => panic!("no lock"),
@@ -247,6 +255,7 @@ mod tests {
 
     #[test]
     fn a_process_without_a_window_has_none_to_show() {
-        assert!(!show_window(std::process::id()));
+        let dir = tempdir().unwrap();
+        assert!(!show_window(dir.path(), std::process::id()));
     }
 }

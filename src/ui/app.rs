@@ -6,8 +6,8 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     Action, App, AppContext, Bounds, Context, Entity, FocusHandle, IntoElement, KeyBinding,
-    Render, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, px,
-    size,
+    Render, ScrollHandle, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations,
+    WindowOptions, px, size,
 };
 use gpui_component::{Root, TitleBar};
 use mesh_net::NetworkId;
@@ -19,7 +19,9 @@ use super::pages::settings::SettingsForm;
 use super::{present, shell, theme};
 use crate::app_name;
 use crate::core::CoreHandle;
-use crate::core::state::{Command, Snapshot};
+use crate::core::state::{Command, Snapshot, UpdateLine};
+#[cfg(target_os = "linux")]
+use crate::instance::Request;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -127,7 +129,15 @@ impl AppView {
         self.settings_form.update(&snapshot, window, cx);
         self.engines.update(&snapshot, window, cx);
         let is_first_run = snapshot.first_run;
+        let restarting =
+            snapshot.update.and_then(|update| update.line) == Some(UpdateLine::Restarting);
         self.snapshot = snapshot;
+        if restarting {
+            // The program has been replaced; closing the window lets the core end and the new
+            // program take over.
+            window.remove_window();
+            return;
+        }
         if !is_first_run && self.first_run.take().is_some() {
             self.show(Page::Engines, cx); // without an engine the app is of no use
         }
@@ -187,7 +197,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.first_run {
-            Some(card) => first_run::render(card, &self.snapshot.notices, cx),
+            Some(card) => first_run::render(card, &self.snapshot.notices, window, cx),
             None => shell::render(self, window, cx).into_any_element(),
         }
     }
@@ -205,8 +215,16 @@ pub(super) fn newest(
     newest
 }
 
-/// Opens the app's window on `core`. Call once, after `theme::install`.
-pub fn open(cx: &mut App, core: CoreHandle, updates: UnboundedReceiver<Arc<Snapshot>>) {
+/// Opens the app's window on `core`. Call once, after `theme::install`. `started` is called once
+/// the window is open and has been drawn once; never if it could not be opened.
+pub fn open(
+    cx: &mut App,
+    core: CoreHandle,
+    updates: UnboundedReceiver<Arc<Snapshot>>,
+    started: impl FnOnce() + 'static,
+    #[cfg(target_os = "linux")]
+    requests: Option<UnboundedReceiver<Request>>,
+) {
     let (width, height) = theme::WINDOW_SIZE;
     let (min_width, min_height) = theme::WINDOW_MIN_SIZE;
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
@@ -214,23 +232,33 @@ pub fn open(cx: &mut App, core: CoreHandle, updates: UnboundedReceiver<Arc<Snaps
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(min_width), px(min_height))),
+            // Only Linux uses it: to tell whose window it is, and so which icon it has.
+            app_id: Some(app_name::DIR_UNIX.into()),
+            // Only Linux uses it: a desktop that draws title bars itself would put one above ours.
+            window_decorations: Some(WindowDecorations::Client),
             titlebar: Some(TitlebarOptions {
-                // A second start finds the window by exactly this title (`src/instance.rs`).
+                // On Windows a second start finds the window by exactly this title
+                // (`src/instance.rs`).
                 title: Some(app_name::DISPLAY.into()),
                 ..TitleBar::title_bar_options()
             }),
             ..TitleBar::window_options()
         },
         |window, cx| {
+            #[cfg(target_os = "linux")]
+            take_requests(requests, window, cx);
             let view = cx.new(|cx| AppView::new(core, updates, window, cx));
             bind_pages(&view, cx);
             stop_core_on_quit(&view, cx);
             cx.new(|cx| Root::new(view, window, cx))
         },
     );
-    cx.spawn(async move |cx| {
-        if let Err(e) = window.await {
+    cx.spawn(async move |cx| match window.await {
+        Ok(_) => started(),
+        Err(e) => {
             eprintln!("ui: cannot open the window: {e:#}");
+            #[cfg(target_os = "linux")]
+            super::no_window::show();
             cx.update(|cx| cx.quit());
         }
     })
@@ -248,6 +276,29 @@ pub(super) fn stop_core_on_quit(view: &Entity<AppView>, cx: &mut App) {
         async {}
     })
     .detach();
+}
+
+/// Brings the window to the front for each request from a second copy, and answers it.
+#[cfg(target_os = "linux")]
+fn take_requests(
+    requests: Option<UnboundedReceiver<Request>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(mut requests) = requests else { return };
+    window
+        .spawn(cx, async move |cx| {
+            while let Some(request) = requests.next().await {
+                let shown = cx.update(|window, _| {
+                    super::raise::raise(window, request.token());
+                });
+                if shown.is_err() {
+                    return; // the window is gone, so the request stays unanswered
+                }
+                request.answer();
+            }
+        })
+        .detach();
 }
 
 /// Ctrl+1, Ctrl+2 and so on switch pages, wherever the focus is.

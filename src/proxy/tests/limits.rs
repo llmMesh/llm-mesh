@@ -30,6 +30,7 @@ fn the_app_s_limits_are_those_of_the_design() {
         write_stall,
         member_stall,
         drain,
+        linger_after_drain,
         second_look,
         error_text,
         member_answer,
@@ -41,7 +42,10 @@ fn the_app_s_limits_are_those_of_the_design() {
     let seconds = Duration::from_secs;
     assert_eq!((headers, body_silence, write_stall), (seconds(10), seconds(30), seconds(30)));
     assert_eq!((member_body_time, member_stall), (seconds(120), seconds(60)));
-    assert_eq!((drain, second_look, error_text), (seconds(1), seconds(5), seconds(3)));
+    assert_eq!(
+        (drain, linger_after_drain, second_look, error_text),
+        (seconds(1), seconds(30), seconds(5), seconds(3))
+    );
     assert_eq!(member_answer, 64 * 1024 * 1024);
 }
 

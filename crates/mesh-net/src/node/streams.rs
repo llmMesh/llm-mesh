@@ -38,7 +38,9 @@ use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use super::handle::Command;
 
-const PROTOCOL: StreamProtocol = StreamProtocol::new("/mesh-net/http/1");
+/// Whoever changes what machines say so that older copies cannot follow raises this number, also
+/// for a change to `STATUS_PATH` or to how announcements and proofs are made.
+pub(super) const PROTOCOL: StreamProtocol = StreamProtocol::new("/mesh-net/http/1");
 /// From the wish for a stream to the other end's agreement.
 const OPEN_WITHIN: Duration = Duration::from_secs(5);
 /// How long a stream waits for the proof that its peer is a member. The two ends do not come to

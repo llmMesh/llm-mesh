@@ -5,7 +5,7 @@ use gpui::{
     ParentElement, Styled, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme,
+    ActiveTheme, Disableable,
     button::ButtonVariants,
     h_flex,
     input::{InputEvent, InputState},
@@ -18,7 +18,7 @@ use crate::ui::app::AppView;
 use crate::ui::present::{self, SettingsText};
 use crate::ui::shell::bring_into_view;
 use crate::ui::theme;
-use crate::ui::widgets::{Field, button, field_hint};
+use crate::ui::widgets::{Field, button, field_hint, label, sends};
 
 /// The text being edited. Lives as long as the window, so edits survive a page switch.
 pub struct SettingsForm {
@@ -26,6 +26,7 @@ pub struct SettingsForm {
     port: Entity<InputState>,
     port_mapping: bool,
     overflow: bool,
+    look_for_updates: bool,
     /// The saved settings as last seen.
     saved: Settings,
     /// What each field was last filled with, or said when it was last sent.
@@ -50,12 +51,13 @@ impl SettingsForm {
         });
         let saved = snapshot.settings.clone();
         let settled = SettingsText::default(); // the fields are still empty
-        let SettingsText { port_mapping, overflow, .. } = settled;
+        let SettingsText { port_mapping, overflow, look_for_updates, .. } = settled;
         let mut form = Self {
             name,
             port,
             port_mapping,
             overflow,
+            look_for_updates,
             saved,
             settled,
             rejected_saves: snapshot.rejected_saves,
@@ -82,11 +84,13 @@ impl SettingsForm {
     /// Shows the saved settings, except in a field that was edited since it was filled or
     /// sent: what is typed before the core has answered is kept.
     fn fill(&mut self, window: &mut Window, cx: &mut App) {
-        let SettingsText { name, port, port_mapping, overflow } = SettingsText::of(&self.saved);
+        let SettingsText { name, port, port_mapping, overflow, look_for_updates } =
+            SettingsText::of(&self.saved);
         let settled = &mut self.settled;
         for (shown, settled, saved) in [
             (&mut self.port_mapping, &mut settled.port_mapping, port_mapping),
             (&mut self.overflow, &mut settled.overflow, overflow),
+            (&mut self.look_for_updates, &mut settled.look_for_updates, look_for_updates),
         ] {
             if *shown == *settled {
                 (*shown, *settled) = (saved, saved);
@@ -114,6 +118,7 @@ impl SettingsForm {
             port: text(&self.port),
             port_mapping: self.port_mapping,
             overflow: self.overflow,
+            look_for_updates: self.look_for_updates,
         }
     }
 }
@@ -134,6 +139,7 @@ fn edited(view: &AppView, field: SettingsField) {
 
 pub fn content(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
     let form = &view.settings_form;
+    let known = view.snapshot.update.map(|update| present::update::settings(&update));
     let fields = [
         (SettingsField::DisplayName, &form.name, "display-name", "Display name"),
         (SettingsField::Port, &form.port, "port", "Endpoint port"),
@@ -166,6 +172,15 @@ pub fn content(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
             }
             .render(form.overflow, cx),
         )
+        .children(view.snapshot.update.is_some().then(|| {
+            SwitchField {
+                id: "look-for-updates",
+                label: "Look for new versions",
+                hint: present::update::LOOK_FOR_UPDATES_HINT,
+                of: |form| &mut form.look_for_updates,
+            }
+            .render(form.look_for_updates, cx)
+        }))
         .child(
             h_flex().child(
                 button("save", "Save")
@@ -174,7 +189,34 @@ pub fn content(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
                     .on_click(cx.listener(|view, _, _, cx| save(view, cx))),
             ),
         )
+        .children(known.map(|known| settings_update(&known, cx)))
         .into_any_element()
+}
+
+/// Below *Save*: what is known of a newer version, and what can be done about it.
+fn settings_update(
+    known: &present::update::SettingsUpdate,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement + use<> {
+    v_flex()
+        .gap(px(theme::SPACE_SM))
+        .child(
+            label("update-known", known.text.clone())
+                .text_size(px(theme::TEXT_SECONDARY))
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            h_flex()
+                .gap(px(theme::SPACE_SM))
+                .child(sends(
+                    button("check-now", "Check now").disabled(!known.can_check),
+                    Command::CheckForUpdate,
+                    cx,
+                ))
+                .children(known.can_update.then(|| {
+                    sends(button("settings-update", "Update"), Command::InstallUpdate, cx)
+                })),
+        )
 }
 
 /// Brings `row` into view, once: where it is, with the note in it, is known only when it is laid

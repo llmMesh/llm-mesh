@@ -110,9 +110,9 @@ pub trait NodeControl: Send + Sync {
     fn run(&self, networks: Vec<Membership>, port_mapping: bool);
 
     /// For the end of the app: ends the node. Members are not told, for it is still one of them;
-    /// but those of a network that the last `run` left are. Waits for that, for 5 s at most. After
-    /// it `run` does nothing.
-    fn stop(&self);
+    /// but those of a network that the last `run` left are. Waits for that, for 5 s at most; says
+    /// whether it ended in time. After it `run` does nothing.
+    fn stop(&self) -> bool;
 }
 
 /// Runs the node of the settings folder `dir`, and links it to `proxy` while it runs. Dropping what
@@ -169,6 +169,8 @@ struct State {
     stop_by: Option<Instant>,
     /// The thread is over.
     ended: bool,
+    /// The thread ended leaving nothing behind that still holds the settings folder.
+    well: bool,
 }
 
 /// What `run` was called with.
@@ -204,6 +206,9 @@ impl Control {
             let end = end;
             surroundings.begin().live(&end.0);
         });
+        if spawned.is_err() {
+            shared.lock().well = true;
+        }
         let without_thread = spawned
             .inspect_err(|e| eprintln!("network: cannot start the thread: {e}"))
             .is_err()
@@ -224,20 +229,25 @@ impl NodeControl for Control {
         self.shared.changed.notify_all();
     }
 
-    fn stop(&self) {
+    fn stop(&self) -> bool {
         let mut state = self.shared.lock();
         // A second call has only what is left of the first one's time.
         let by = *state.stop_by.get_or_insert_with(|| Instant::now() + STOP_WITHIN);
         self.shared.changed.notify_all();
         let left = by.saturating_duration_since(Instant::now());
         // A thread that takes longer is left behind.
-        drop(self.shared.changed.wait_timeout_while(state, left, |state| !state.ended));
+        let (state, _) = self
+            .shared
+            .changed
+            .wait_timeout_while(state, left, |state| !state.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.ended && state.well
     }
 }
 
 impl Drop for Control {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 
@@ -377,6 +387,8 @@ impl Life {
                     self.keep_only(&ids);
                 }
                 self.stop(&left);
+                self.late.take_if(|late| late.is_over());
+                shared.lock().well = self.late.is_none();
                 return;
             }
             if let Some(order) = order {

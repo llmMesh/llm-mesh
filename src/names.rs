@@ -21,6 +21,16 @@ pub fn is_blank(mut name: impl Iterator<Item = char>) -> bool {
     name.all(|c| is_unfit(c) || is_invisible(c) || c.is_whitespace())
 }
 
+/// A name that another machine has sent, as it can be shown: at most `limit` characters, and those
+/// that break a line or turn the text around them replaced. `None` if there is nothing else in it.
+pub fn fit(name: &str, limit: usize) -> Option<String> {
+    let name = || name.trim().chars().take(limit);
+    if is_blank(name()) {
+        return None;
+    }
+    Some(made_fit(name()).trim_end().into())
+}
+
 /// Whether nothing is seen of a character by itself, so that a name with it looks like one without.
 /// These are the ones that Unicode calls "default ignorable", the Braille pattern without dots, and
 /// two that stand for nothing and that the system's font draws as blanks (U+1CBB and U+1CBC). They

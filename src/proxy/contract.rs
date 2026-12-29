@@ -50,34 +50,91 @@ impl ServingCell {
 /// What members are told of this machine, and what is refused to them: nothing is generated for
 /// them while it says that this machine does not share. The core writes it; clones share it.
 #[derive(Clone)]
-pub struct OwnStatus(watch::Sender<PeerStatus>);
+pub struct OwnStatus(Arc<OwnStatusInner>);
+
+struct OwnStatusInner {
+    state: Mutex<StatusAndLeaving>,
+    /// What members are told: the status, without sharing or models while leaving.
+    told: watch::Sender<PeerStatus>,
+    /// The user's switch alone, which withdraws waiting requests as it always did.
+    switch: watch::Sender<bool>,
+}
+
+struct StatusAndLeaving {
+    status: PeerStatus,
+    leaving: bool,
+}
 
 impl OwnStatus {
     pub fn new(status: PeerStatus) -> Self {
-        Self(watch::Sender::new(status))
+        let switch = status.sharing;
+        Self(Arc::new(OwnStatusInner {
+            state: Mutex::new(StatusAndLeaving { status: status.clone(), leaving: false }),
+            told: watch::Sender::new(status),
+            switch: watch::Sender::new(switch),
+        }))
     }
 
     pub fn set(&self, status: PeerStatus) {
-        self.0.send_if_modified(|told| {
-            let changed = *told != status;
-            *told = status;
+        let mut state = self.lock();
+        let switch = status.sharing;
+        state.status = status;
+        self.tell(&state);
+        self.0.switch.send_if_modified(|known| {
+            let changed = *known != switch;
+            *known = switch;
             changed
         });
     }
 
-    pub fn is_sharing(&self) -> bool {
-        self.0.borrow().sharing
+    /// Whether this machine is leaving for an update. What members are told is that it does not
+    /// share while it is, and no models; the user's switch is another thing.
+    pub fn is_leaving(&self) -> bool {
+        self.lock().leaving
     }
 
-    /// Returns once this machine does not share.
+    /// Leaves for an update, or stops. Members are told at once, and what was set last comes back.
+    pub fn set_leaving(&self, leaving: bool) {
+        let mut state = self.lock();
+        if state.leaving == leaving {
+            return;
+        }
+        state.leaving = leaving;
+        self.tell(&state);
+    }
+
+    pub fn is_sharing(&self) -> bool {
+        self.lock().status.sharing
+    }
+
+    /// Returns once this machine does not share. Only the user's switch: leaving for an update
+    /// does not withdraw a request that waits.
     pub async fn not_sharing(&self) {
         // It cannot fail, for the other end is here.
-        let _ = self.0.subscribe().wait_for(|status| !status.sharing).await;
+        let _ = self.0.switch.subscribe().wait_for(|sharing| !*sharing).await;
     }
 
     /// For whoever wants each change. The first is the status as it is.
     pub fn watch(&self) -> watch::Receiver<PeerStatus> {
-        self.0.subscribe()
+        self.0.told.subscribe()
+    }
+
+    /// Sends what members are told, if it changed. Called with `state` locked.
+    fn tell(&self, state: &StatusAndLeaving) {
+        let mut told = state.status.clone();
+        if state.leaving {
+            told.sharing = false;
+            told.models.clear();
+        }
+        self.0.told.send_if_modified(|known| {
+            let changed = *known != told;
+            *known = told;
+            changed
+        });
+    }
+
+    fn lock(&self) -> MutexGuard<'_, StatusAndLeaving> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

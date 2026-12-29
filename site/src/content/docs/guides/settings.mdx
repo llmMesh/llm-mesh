@@ -6,7 +6,7 @@ description: The few things there are to set.
 import Shot from '../../../components/Shot.astro';
 import settings from '../../../assets/settings.png';
 
-<Shot src={settings} alt="The Settings page with display name, endpoint port and two switches" />
+<Shot src={settings} alt="The Settings page with display name, endpoint port, three switches and the version that is running" />
 
 **Display name.** What friends see next to your computer.
 
@@ -16,15 +16,20 @@ import settings from '../../../assets/settings.png';
 
 **Let other machines help when this one is busy.** Off at first. While your computer is answering something else, your next request can go to a friend's machine that is free and has the same model. Whoever runs that machine can read the request.
 
+**Look for new versions.** On at first. The app asks GitHub once a day and shows a line at the top when a newer version is ready. GitHub sees your internet address. On Linux the app does not look for new versions and has no such switch.
+
+Below *Save*, the app shows the version it is running and whether a newer one is known. *Check now* asks GitHub at once, also with the switch off, and says *GitHub couldn't be reached.* when it fails. When a newer version is known, *Update* is beside it.
+
 ## Where things are kept
 
-Everything is in `%APPDATA%\LLM Mesh`.
+Everything is in `%APPDATA%\LLM Mesh` on Windows, and `~/.config/llm-mesh` on Linux.
 
 | File | Holds |
 | --- | --- |
 | `config.json` | The settings above, and the addresses of your engines |
 | `networks.json` | Your networks and their codes: **keep it private** |
 | `friends.json` | Where your friends' machines were last reached |
+| `friend-names.json` | What your friends' machines are called |
 | `identity.key` | What makes your machine yours |
 | `engine-keys.json` | Keys for engines that ask for one |
 

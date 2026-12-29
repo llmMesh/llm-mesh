@@ -26,7 +26,7 @@ use crate::ui::present::{
 use crate::ui::theme;
 use crate::ui::widgets::{
     button, cut, cut_before, label, machine_name, page_title, section_label, sends, stat_tile,
-    stat_value, status_dot, surface, tone_color, truncated, with_tooltip,
+    stat_value, status_dot, surface, tone_color, truncated, window_width, with_tooltip,
 };
 
 /// The name of the network, with the menu of what can be done with it and its like.
@@ -284,7 +284,7 @@ fn table(
     window: &Window,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
-    let width = window.viewport_size().width;
+    let width = window_width(window);
     let room = Room {
         queue: width >= px(theme::QUEUE_MIN_WINDOW_WIDTH),
         speed: width >= px(theme::MACHINE_SPEED_MIN_WINDOW_WIDTH),

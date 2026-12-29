@@ -9,7 +9,10 @@ mod network;
 pub mod state;
 #[cfg(test)]
 mod tests;
+pub(crate) mod updates;
 
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -18,21 +21,24 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use mesh_net::wire::{PeerModel, PeerStatus};
 
-use crate::config::Config;
+use crate::config::{Config, free_name};
 use crate::engines::{EngineControl, EngineId, News};
 use crate::network::life::{NodeControl, NodeNews, NodeSink};
 use crate::proxy::{
-    self, Endpoint, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews, ServingCell, Sink,
-    Standing,
+    self, Endpoint, Gate, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews, ServingCell,
+    Sink, Standing,
 };
+use crate::update::restart::After;
+use crate::update::{UpdateControl, UpdateNews, UpdateSink};
 use activity::Requests;
 pub use engines::AtWork;
 use engines::Engines;
 use network::Networks;
 use state::{
-    Command, EndpointState, Notice, Settings, SettingsError, SettingsField, Snapshot, TimeOfDay,
-    port_sentence,
+    Command, EndpointState, HasStarted, Notice, RestartCell, Settings, SettingsError, SettingsField,
+    Snapshot, TimeOfDay, port_sentence,
 };
+use updates::{Times, UpdateSetup, Updates};
 
 const MIN_PORT: u16 = 1024;
 
@@ -56,6 +62,8 @@ pub struct CoreDeps {
     pub serving: ServingCell,
     /// What members of the networks are told of this machine.
     pub own: OwnStatus,
+    /// Where the endpoint reads whether requests may come in.
+    pub gate: Gate,
     /// Where the endpoint reads whether requests may leave this machine when it is busy.
     pub may_leave: MayLeave,
     /// Where the endpoint reads who can be asked.
@@ -70,6 +78,16 @@ pub struct CoreDeps {
     pub tick: Duration,
     /// How long quitting waits for the core to stop the endpoint and the node.
     pub shutdown_timeout: Duration,
+    /// The update thread, if updates are offered here and it could be started.
+    pub update_control: Option<Arc<dyn UpdateControl>>,
+    /// Filled when the program was replaced, for `main` to start the new one.
+    pub restart: RestartCell,
+    /// Set once the new program has said that it has started.
+    pub has_started: HasStarted,
+    /// How this copy came to run after an update.
+    pub after: Option<After>,
+    /// The times of the update checks, the wait for answers and the removal of the old program.
+    pub update_times: Times,
 }
 
 /// What arrives on the core's inbox.
@@ -83,6 +101,8 @@ enum Msg {
     Node(NodeNews),
     /// From the proxy, about a member.
     Peer(PeerNews),
+    /// From the thread that looks for and downloads updates.
+    Update(UpdateNews),
 }
 
 /// The core's message queue, before the core exists. What is sent to it waits for `spawn`.
@@ -136,6 +156,11 @@ impl Inbox {
         self.sink(Msg::Peer)
     }
 
+    /// Where the update thread tells what it found and did. The same holds for it.
+    pub fn update_sink(&self) -> UpdateSink {
+        self.sink(Msg::Update)
+    }
+
     fn sink<T: std::fmt::Debug + 'static>(
         &self,
         as_message: fn(T) -> Msg,
@@ -167,10 +192,10 @@ pub struct CoreHandle {
 /// starting with one made before any engine was asked or the node was started.
 pub fn spawn(deps: CoreDeps, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc<Snapshot>>) {
     let Inbox { messages, received, .. } = inbox;
-    let (updates, receiver) = unbounded();
+    let (snapshots, receiver) = unbounded();
     let tick = deps.tick;
     let shutdown_timeout = deps.shutdown_timeout;
-    let core = Core::new(deps, updates);
+    let core = Core::new(deps, snapshots);
     let latest = core.latest.clone();
     let (running, ended) = mpsc::channel();
     std::thread::Builder::new()
@@ -249,11 +274,12 @@ struct Core {
     /// How many saves were rejected since the launch.
     rejected_saves: u32,
     latest: Arc<Mutex<Arc<Snapshot>>>,
-    updates: UnboundedSender<Arc<Snapshot>>,
+    snapshots: UnboundedSender<Arc<Snapshot>>,
+    update: Updates,
 }
 
 impl Core {
-    fn new(deps: CoreDeps, updates: UnboundedSender<Arc<Snapshot>>) -> Self {
+    fn new(deps: CoreDeps, snapshots: UnboundedSender<Arc<Snapshot>>) -> Self {
         let first_run = deps.config.is_none();
         let mut config = deps.config.unwrap_or(deps.defaults);
         deps.may_leave.set(config.overflow);
@@ -282,6 +308,21 @@ impl Core {
             &config.display_name,
             !first_run,
         );
+        let now = Instant::now();
+        let update = Updates::new(UpdateSetup {
+            control: deps.update_control,
+            gate: deps.gate,
+            own: deps.own.clone(),
+            restart: deps.restart,
+            has_started: deps.has_started,
+            first_run,
+            look_for_updates: config.look_for_updates,
+            failed_update: config.failed_update.clone(),
+            after: deps.after,
+            times: deps.update_times,
+            now,
+        });
+        let update_view = update.view();
         let first = Arc::new(Snapshot {
             first_run,
             endpoint: endpoint_state.clone(),
@@ -297,9 +338,10 @@ impl Core {
                 .chain(networks.notices())
                 .collect(),
             activity: Default::default(),
-            network: networks.view(config.sharing, Instant::now()),
+            network: networks.view(config.sharing, now),
+            update: update_view,
         });
-        let _ = updates.unbounded_send(first.clone());
+        let _ = snapshots.unbounded_send(first.clone());
         Self {
             config_path: deps.config_path,
             config_set_aside: deps.config_set_aside,
@@ -319,7 +361,8 @@ impl Core {
             settings_error: None,
             rejected_saves: 0,
             latest: Arc::new(Mutex::new(first)),
-            updates,
+            snapshots,
+            update,
         }
     }
 
@@ -330,6 +373,7 @@ impl Core {
         if !self.first_run {
             self.networks.turn_on();
         }
+        self.sync_update_config();
         self.publish();
         let mut next_tick = Instant::now() + tick;
         loop {
@@ -348,14 +392,25 @@ impl Core {
                 }
                 Ok(Msg::Node(news)) => self.networks.node_said(news, Instant::now()),
                 Ok(Msg::Peer(news)) => self.networks.member_said(news),
+                Ok(Msg::Update(news)) => self.update.hear(news, Instant::now()),
                 Err(RecvTimeoutError::Timeout) => {}
                 // Cannot happen: the handle has a sender, and says `Shutdown` before it goes.
                 Err(RecvTimeoutError::Disconnected) => return self.shut_down(),
             }
             if Instant::now() >= next_tick {
-                self.engines.wait_no_longer(Instant::now());
+                let now = Instant::now();
+                self.engines.wait_no_longer(now);
                 self.keep_engines();
-                next_tick = Instant::now() + tick;
+                self.networks.save_names_if_due(now);
+                let swap = self.update.tick(now);
+                if swap {
+                    self.publish();
+                    self.update.swap();
+                }
+                next_tick = now + tick;
+                publish = true;
+            }
+            if self.sync_update_config() {
                 publish = true;
             }
             if publish {
@@ -364,10 +419,14 @@ impl Core {
         }
     }
 
-    /// The endpoint first: with it every request ends, those of members included.
-    fn shut_down(self) {
+    /// The download first, which costs no time. Then the endpoint: with it every request ends, those
+    /// of members included.
+    fn shut_down(mut self) {
+        self.update.stop();
         self.endpoint.stop();
-        self.node.stop();
+        self.networks.finish_names(Instant::now());
+        let ended_well = self.node.stop();
+        self.update.shut_down(ended_well);
     }
 
     fn reject_save(&mut self, error: SettingsError) {
@@ -405,7 +464,23 @@ impl Core {
                 self.save();
             }
             Command::RetryNetwork => self.networks.retry(Instant::now()),
+            Command::CheckForUpdate => self.update.check(),
+            Command::InstallUpdate => self.update.install(),
+            Command::CancelUpdate => self.update.cancel(),
+            Command::DismissUpdate => self.update.dismiss(),
             Command::Shutdown => unreachable!("the loop ends on Shutdown"),
+        }
+    }
+
+    /// Writes `failed_update` when the update state changed it. Says whether it did.
+    fn sync_update_config(&mut self) -> bool {
+        if self.update.take_dirty() {
+            self.config.failed_update =
+                self.update.failed_update().map(|version| version.to_string());
+            self.save();
+            true
+        } else {
+            false
         }
     }
 
@@ -436,6 +511,7 @@ impl Core {
         self.first_run = false;
         self.save();
         self.networks.turn_on();
+        self.update.first_run_over(Instant::now());
     }
 
     /// Rejects `new` or applies it.
@@ -481,7 +557,9 @@ impl Core {
         self.engines.set_own_port(new.port);
         self.config.port_mapping = new.port_mapping;
         self.config.overflow = new.overflow;
+        self.config.look_for_updates = new.look_for_updates;
         self.may_leave.set(new.overflow);
+        self.update.set_look_for_updates(new.look_for_updates);
         self.save();
         self.networks.set_own_name(&self.config.display_name);
         self.networks.set_port_mapping(self.config.port_mapping);
@@ -494,10 +572,24 @@ impl Core {
             return;
         }
         let saved = self
-            .config
-            .save_to(&self.config_path)
+            .make_way()
+            .and_then(|()| self.config.save_to(&self.config_path))
             .inspect_err(|e| eprintln!("core: cannot save {}: {e}", self.config_path.display()));
         self.save_failed = saved.is_err();
+    }
+
+    /// Moves the unusable config file away if that failed at launch: it must not be written over.
+    fn make_way(&mut self) -> io::Result<()> {
+        if self.config_set_aside.as_ref() != Some(&self.config_path) {
+            return Ok(());
+        }
+        let bad = free_name(&self.config_path);
+        self.config_set_aside = match fs::rename(&self.config_path, &bad) {
+            Ok(()) => Some(bad),
+            Err(e) if e.kind() == ErrorKind::NotFound => None, // somebody took it away
+            Err(e) => return Err(e),
+        };
+        Ok(())
     }
 
     /// Reads no disk: it runs after every message, and a drive can stop answering.
@@ -521,6 +613,7 @@ impl Core {
             .collect(),
             activity: self.requests.activity(),
             network: self.networks.view(self.config.sharing, Instant::now()),
+            update: self.update.view(),
         }
     }
 
@@ -562,7 +655,7 @@ impl Core {
         }
         *latest = Arc::new(snapshot);
         // Fails only when the UI is gone, which is not an error.
-        let _ = self.updates.unbounded_send(latest.clone());
+        let _ = self.snapshots.unbounded_send(latest.clone());
     }
 }
 
@@ -596,5 +689,6 @@ fn settings_of(config: &Config) -> Settings {
         port: config.port,
         port_mapping: config.port_mapping,
         overflow: config.overflow,
+        look_for_updates: config.look_for_updates,
     }
 }

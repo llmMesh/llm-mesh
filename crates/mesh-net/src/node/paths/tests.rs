@@ -23,6 +23,7 @@ const OFF: TestSwitches = TestSwitches {
     no_tcp: false,
     dialler_is_late: false,
     idle: None,
+    pings_every: None,
 };
 const ALLOW_LOOPBACK: TestSwitches = TestSwitches {
     allow_loopback: true,

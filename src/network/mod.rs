@@ -5,3 +5,4 @@ pub mod file;
 pub mod friends;
 pub mod invitation;
 pub mod life;
+pub mod names_file;

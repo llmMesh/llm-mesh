@@ -17,11 +17,14 @@ use super::state::{
 use crate::network::file::{Loaded, NetworksFile, Saved, Store};
 use crate::network::invitation::{Hidden, network_name, split, text, way_text};
 use crate::network::life::{Membership, NodeControl, NodeNews, NodeProblem};
+use crate::network::names_file;
 use crate::private_file::Known;
 use crate::proxy::{MembersCell, PeerNews};
 
 pub struct Networks {
     store: Store,
+    /// The file with the last names of friends, and the minute it waits.
+    names: names_file::Names,
     control: Arc<dyn NodeControl>,
     /// Whom the proxy may ask, and whom it hears.
     members: MembersCell,
@@ -34,6 +37,8 @@ pub struct Networks {
     join_error: Option<JoinError>,
     /// The first run is over. Until then nothing here is used.
     is_on: bool,
+    /// The node has started and holds the settings folder, until another copy is said to have it.
+    holds_folder: bool,
     port_mapping: bool,
     node: Node,
     machines: Machines,
@@ -114,11 +119,14 @@ impl Networks {
         own_name: &str,
         is_on: bool,
     ) -> Self {
+        let names_path = path.with_file_name(names_file::FILE);
         let (store, loaded) = Store::open(path);
+        let (names, mut loaded_names) = names_file::Names::open(names_path);
         let mut machines = Machines::default();
         machines.set_own_name(own_name);
         let mut networks = Self {
             store,
+            names,
             control,
             members,
             joined: Vec::new(),
@@ -126,6 +134,7 @@ impl Networks {
             invited: None,
             join_error: None,
             is_on,
+            holds_folder: false,
             port_mapping,
             node: Node::Off,
             machines,
@@ -134,6 +143,8 @@ impl Networks {
             set_aside: None,
         };
         networks.take_in(loaded);
+        loaded_names.keep_only(|id| networks.is_joined(id));
+        networks.machines.set_names(loaded_names);
         if is_on && !networks.joined.is_empty() {
             networks.node = Node::Starting;
         }
@@ -279,9 +290,12 @@ impl Networks {
             NodeNews::Started { peer } => {
                 let (phase, looked_up) = (Phase::Starting, HashSet::new());
                 self.node = Node::Running(Running { me: peer, phase, looked_up, way: None });
+                self.holds_folder = true;
                 if self.not_saved {
                     self.save_what_is_owed(now);
                 }
+                self.reload_names();
+                self.names_changed(now, false);
             }
             NodeNews::Status(status) => self.follow(&status, now),
             NodeNews::Way(way) => {
@@ -324,10 +338,12 @@ impl Networks {
         let joined = |id| self.joined.iter().any(|one| one.id == id);
         self.machines.follow(&status.networks, joined, node.me, now);
         self.members.set(self.machines.members());
+        self.names_changed(now, false);
     }
 
     fn node_ended(&mut self, node: Node, now: Instant) {
         self.node = if self.joined.is_empty() { Node::Off } else { node };
+        self.holds_folder = false;
         self.machines.disconnect(now);
         self.members.set(Vec::new());
     }
@@ -336,6 +352,7 @@ impl Networks {
     /// verified, so nobody is heard.
     pub fn member_said(&mut self, news: PeerNews) {
         self.machines.hear(news);
+        self.names_changed(Instant::now(), false);
     }
 
     /// What a member is called now.
@@ -395,6 +412,43 @@ impl Networks {
         not_saved.into_iter().chain(set_aside)
     }
 
+    /// Takes what another copy has written into the names file, if it has changed it.
+    fn reload_names(&mut self) {
+        if !self.names.was_changed() {
+            return;
+        }
+        let disk = self.names.reload();
+        let joined: HashSet<_> = self.joined.iter().map(|one| one.id).collect();
+        self.machines.merge_names(disk, |id| joined.contains(&id));
+    }
+
+    /// Whether this copy may write the names file: once the node has started and holds the folder,
+    /// until another copy is said to have it. Leaving a network writes under the rule of the
+    /// networks file.
+    fn may_write_names(&self, leaving: bool) -> bool {
+        if leaving { self.can_change() } else { self.is_on && self.holds_folder }
+    }
+
+    /// Writes what the names file is owed, if that is due.
+    pub fn save_names_if_due(&mut self, now: Instant) {
+        let blocked = !self.may_write_names(false);
+        let wanted = self.machines.names();
+        self.names.save_if_due(wanted, now, blocked);
+    }
+
+    /// Writes what the names file still owes before the app ends.
+    pub fn finish_names(&mut self, now: Instant) {
+        let blocked = !self.may_write_names(false);
+        let wanted = self.machines.names();
+        self.names.finish(wanted, now, blocked);
+    }
+
+    fn names_changed(&mut self, now: Instant, leaving: bool) {
+        let blocked = !self.may_write_names(leaving);
+        let wanted = self.machines.names();
+        self.names.update(wanted, now, blocked, leaving);
+    }
+
     /// Not during first run, and not where another copy of the app has the networks: it would not
     /// hear of the change, and its own next one would be lost.
     fn can_change(&self) -> bool {
@@ -451,6 +505,7 @@ impl Networks {
         self.invited = self.invited.filter(|id| joined(*id));
         self.machines.keep(joined, now);
         self.members.set(self.machines.members());
+        self.names_changed(now, true);
     }
 
     /// The networks stay as they are here if this fails.

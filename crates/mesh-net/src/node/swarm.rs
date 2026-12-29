@@ -90,6 +90,9 @@ impl Behaviour {
         let punch = Punch::new(me);
         #[cfg(test)]
         let punch = punch.with_late_dialler(switches.dialler_is_late);
+        let ping_every = PING_EVERY;
+        #[cfg(test)]
+        let ping_every = switches.pings_every.unwrap_or(ping_every);
         Self {
             gate: Gate::new(switches.relay_first),
             limits: Limits::new(shares),
@@ -101,7 +104,7 @@ impl Behaviour {
             introduction: Introduction::new(key.public(), new_ports),
             kad: kademlia(me),
             dht: dht::behaviour(me),
-            ping: Pings::new(ping::Config::new().with_interval(PING_EVERY)),
+            ping: Pings::new(ping::Config::new().with_interval(ping_every)),
             member: member::behaviour(switches),
             streams: streams::Behaviour::default(),
             keep: Keep::default(),

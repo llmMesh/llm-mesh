@@ -444,6 +444,7 @@ mod tests {
             rtt: None,
             failed_punches: 0,
             no_direct_link: false,
+            other_version: None,
             since: at(1),
         }
     }

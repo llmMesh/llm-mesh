@@ -10,6 +10,7 @@ use mesh_net::wire::PeerStatus;
 use mesh_net::{InviteCode, NetworkId, Way};
 
 use super::state::*;
+use super::updates::Times;
 use super::{AtWork, CoreDeps, CoreHandle, Inbox, inbox, spawn};
 use crate::config::{Config, Loaded};
 use crate::engines::{
@@ -18,12 +19,13 @@ use crate::engines::{
 };
 use crate::network::life::{Membership, NodeControl};
 use crate::proxy::{
-    self, Asker, Endpoint, EventKind, MayLeave, MembersCell, Opened, Outcome, OwnStatus,
+    self, Asker, Endpoint, EventKind, Gate, MayLeave, MembersCell, Opened, Outcome, OwnStatus,
     ServedEngine, Server, ServingCell, Sink,
 };
 
 mod engines;
 mod network;
+mod updates;
 
 /// What the core did with the endpoint.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,13 +111,25 @@ enum Asked {
 }
 
 /// A node that is none. The test says what happens to it, through the inbox's sinks.
-#[derive(Default)]
 struct FakeNode {
     asked: Mutex<Vec<Asked>>,
     /// Of the networks that it was last asked to be in.
     inviters: Mutex<Vec<Option<Way>>>,
     /// While a test holds this, stopping the node blocks.
     stop_gate: Mutex<()>,
+    /// What `stop` says of whether the node ended in time.
+    ends_well: Mutex<bool>,
+}
+
+impl Default for FakeNode {
+    fn default() -> Self {
+        Self {
+            asked: Mutex::new(Vec::new()),
+            inviters: Mutex::new(Vec::new()),
+            stop_gate: Mutex::new(()),
+            ends_well: Mutex::new(true),
+        }
+    }
 }
 
 impl FakeNode {
@@ -131,9 +145,10 @@ impl NodeControl for FakeNode {
         *self.inviters.lock().unwrap() = networks.into_iter().map(|one| one.inviter).collect();
     }
 
-    fn stop(&self) {
+    fn stop(&self) -> bool {
         self.asked.lock().unwrap().push(Asked::Stop);
         let _open = self.stop_gate.lock();
+        *self.ends_well.lock().unwrap()
     }
 }
 
@@ -208,6 +223,8 @@ fn harness_in(
         sharing: true,
         port_mapping: true,
         overflow: false,
+        look_for_updates: true,
+        failed_update: None,
         engines: Vec::new(),
     };
     let mut deps = CoreDeps {
@@ -227,6 +244,7 @@ fn harness_in(
             running: 0,
             waiting: 0,
         }),
+        gate: Gate::default(),
         may_leave: MayLeave::default(),
         members: MembersCell::default(),
         networks_path: networks_path(&temp),
@@ -234,6 +252,17 @@ fn harness_in(
         clock: Arc::new(|| ARRIVAL),
         tick: Duration::from_millis(5),
         shutdown_timeout: Duration::from_secs(5),
+        update_control: None,
+        restart: RestartCell::default(),
+        has_started: HasStarted::default(),
+        after: None,
+        update_times: Times {
+            first_check: Duration::from_secs(3600),
+            check_every: Duration::from_secs(3600),
+            after_failure: Duration::from_secs(3600),
+            wait: Duration::from_secs(3600),
+            old_every: Duration::from_secs(3600),
+        },
     };
     setup(&mut deps, temp.path());
     let (handle, updates) = spawn(deps, inbox);
@@ -404,6 +433,66 @@ fn a_set_aside_file_is_noticed_during_first_run_and_after() {
     assert_eq!(h.latest().notices, set_aside);
     settle(&h);
     assert_eq!(h.latest().notices, set_aside);
+}
+
+/// Puts an unusable settings file in the folder that could not be renamed at launch.
+fn leave_unusable(deps: &mut CoreDeps, _: &Path) {
+    std::fs::write(&deps.config_path, "{ not json").unwrap();
+    deps.config = None;
+    deps.config_set_aside = Some(deps.config_path.clone());
+}
+
+#[test]
+fn an_unusable_file_that_was_not_moved_at_launch_is_moved_before_a_write() {
+    let (h, temp) = harness(leave_unusable);
+    let (path, kept_as) = (config_path(&temp), temp.path().join("config.json.bad"));
+    h.send(Command::CompleteFirstRun { display_name: "Ada".into() });
+    wait(&h, "first run to complete", |s| !s.first_run);
+    assert_eq!(std::fs::read_to_string(&kept_as).unwrap(), "{ not json");
+    assert!(matches!(Config::load_from(&path), Loaded::Config(c) if c.display_name == "Ada"));
+    assert_eq!(h.latest().notices, [Notice::SettingsSetAside { kept_as: kept_as.clone() }]);
+
+    h.send(Command::SetSharing(false));
+    wait(&h, "a second write", |s| !s.network.sharing);
+    assert_eq!(std::fs::read_to_string(&kept_as).unwrap(), "{ not json");
+    assert!(!temp.path().join("config.json.bad2").exists(), "only the unusable one is moved");
+}
+
+#[test]
+fn an_unusable_file_that_is_gone_is_no_longer_said_to_be_kept() {
+    let (h, temp) = harness(leave_unusable);
+    std::fs::remove_file(config_path(&temp)).unwrap();
+    h.send(Command::CompleteFirstRun { display_name: "Ada".into() });
+    wait(&h, "first run to complete", |s| !s.first_run);
+    assert_eq!(h.latest().notices, []);
+    assert!(matches!(Config::load_from(&config_path(&temp)), Loaded::Config(_)));
+}
+
+#[cfg(windows)]
+#[test]
+fn an_unusable_file_that_cannot_be_moved_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ_AND_WRITE: u32 = 3;
+    let (h, temp) = harness(leave_unusable);
+    let path = config_path(&temp);
+    let mut options = std::fs::File::options();
+    let held = options.read(true).share_mode(FILE_SHARE_READ_AND_WRITE).open(&path).unwrap();
+    h.send(Command::CompleteFirstRun { display_name: "Ada".into() });
+    wait(&h, "first run to complete", |s| !s.first_run);
+    let notices = [
+        Notice::SettingsNotSaved { path: path.clone() },
+        Notice::SettingsSetAside { kept_as: path.clone() },
+    ];
+    assert_eq!(h.latest().notices, notices);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+
+    drop(held);
+    h.send(Command::SetSharing(false));
+    wait(&h, "a write that succeeds", |s| s.notices.len() == 1);
+    let kept_as = temp.path().join("config.json.bad");
+    assert_eq!(std::fs::read_to_string(&kept_as).unwrap(), "{ not json");
+    assert_eq!(h.latest().notices, [Notice::SettingsSetAside { kept_as }]);
+    assert!(matches!(Config::load_from(&path), Loaded::Config(c) if !c.sharing));
 }
 
 #[test]

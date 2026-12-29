@@ -309,7 +309,12 @@ fn what_is_found_waits_for_no_silent_server() {
             assert!(begun.elapsed() < secs(30));
             assert_eq!(one.step().await, []);
         }
-        assert!((20..=23).contains(&net.servers_with_records()));
+        // A server says nothing about it, so it may still have to read the last one.
+        while net.servers_with_records() < 20 {
+            assert!(begun.elapsed() < secs(40), "{}", net.servers_with_records());
+            one.step().await;
+        }
+        assert!(net.servers_with_records() <= 23);
         let [None, Some(requests)] = one.steps(StepKind::Announce)[..] else {
             panic!("one announce");
         };

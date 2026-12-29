@@ -33,8 +33,8 @@ pub use node::{
 };
 pub use private_file::write_private_file;
 pub use status::{
-    Family, Link, Lookup, MemberState, MemberStatus, NetworkStatus, NodeStatus, Phase, PortMapping,
-    Reachable, Rejection, Status, Transport,
+    Family, Link, Lookup, MemberState, MemberStatus, NetworkStatus, NodeStatus, OtherVersion,
+    Phase, PortMapping, Reachable, Rejection, Status, Transport,
 };
 #[cfg(any(test, feature = "checks"))]
 pub use status::{Requests, Step, StepKind};

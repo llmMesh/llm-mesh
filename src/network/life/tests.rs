@@ -663,7 +663,7 @@ fn the_end_of_the_app_stops_the_node() {
     let x = code();
     rig.run([&x]);
     rig.wait_networks([&x]);
-    rig.control.stop();
+    assert!(rig.control.stop(), "the node did not end in time");
     assert!(is_free(dir.path()));
     rig.wait_stopped();
     assert_eq!(rig.take_log(), ["Linked", "Started", "Unlinked", "Stopped"]);
@@ -697,8 +697,8 @@ fn the_end_of_the_app_does_not_wait_for_a_start_that_hangs() {
     rig.run([&code()]);
     has_begun.recv_timeout(PATIENCE).unwrap();
     let before = Instant::now();
-    rig.control.stop();
-    rig.control.stop();
+    assert!(!rig.control.stop(), "said that the node ended in time");
+    assert!(!rig.control.stop(), "said that it ended in time on the second look");
     let took = before.elapsed();
     assert!(took >= Duration::from_millis(4900), "{took:?}: it did not wait");
     assert!(took < Duration::from_millis(5900), "{took:?}");
@@ -942,7 +942,7 @@ fn leaving_a_network_takes_its_friends_out_of_the_file() {
 #[test]
 fn a_network_that_was_left_goes_out_of_the_file_later_if_it_could_not_be_written() {
     let x = code();
-    let ends: [fn(&Rig); 2] = [|rig| rig.control.stop(), |rig| rig.run([])];
+    let ends: [fn(&Rig); 2] = [|rig| { rig.control.stop(); }, |rig| rig.run([])];
     for end in ends {
         let dir = tempdir().unwrap();
         let [file, away] = ["friends.json", "away"].map(|name| dir.path().join(name));
@@ -1129,6 +1129,26 @@ fn hang(node: &Streams) -> (impl Future, Sender<()>) {
 }
 
 #[test]
+fn the_end_of_the_app_is_not_well_when_a_node_was_late() {
+    let dir = tempdir().unwrap();
+    let mut rig = Rig::new(dir.path());
+    let x = code();
+    rig.run([&x]);
+    rig.wait_networks([&x]);
+    let (_, node) = rig.nodes.recv().unwrap();
+    let (asked, let_go) = hang(&node);
+    rig.run([]);
+    let free = rig.wait_for("the end", PATIENCE, |seen| match seen {
+        Seen::Stopped { free } => Some(*free),
+        _ => None,
+    });
+    assert!(!free, "another copy could use the identity beside the node that hangs");
+    assert!(!rig.control.stop(), "said that the node ended in time");
+    drop(let_go);
+    drop(asked);
+}
+
+#[test]
 fn a_node_that_hangs_keeps_the_folder_until_it_is_over() {
     let dir = tempdir().unwrap();
     let mut rig = Rig::new(dir.path());
@@ -1229,6 +1249,7 @@ impl Machine {
             news: Arc::new(move |news| {
                 to_heard.send(news).ok();
             }),
+            gate: Default::default(),
         };
         let proxy = proxy::start(wiring, Limits::APP).unwrap();
         let (to_news, news) = mpsc::channel();

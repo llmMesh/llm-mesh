@@ -1,13 +1,16 @@
 //! The data the app core shares with the UI: snapshots going out, commands coming in.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mesh_net::{NetworkId, PeerId};
 
 use crate::engines::EngineId;
 use crate::network::invitation::Hidden;
+use crate::update::restart::Restart;
+use crate::update::{UpdateProblem, Version};
 pub use crate::network::life::NodeProblem;
 pub use crate::proxy::PortProblem;
 
@@ -19,6 +22,8 @@ pub struct Settings {
     pub port_mapping: bool,
     /// Whether members may answer for this machine when it is busy.
     pub overflow: bool,
+    /// Whether to ask GitHub for a newer release once a day.
+    pub look_for_updates: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -239,6 +244,10 @@ pub enum MachineState {
     /// It is connected, and has not said anything for too long.
     NotResponding,
     Offline,
+    /// Its app speaks an older version of the protocols than this one does.
+    OlderVersion,
+    /// Its app speaks a newer version of the protocols than this one does.
+    NewerVersion,
 }
 
 /// How a machine is connected.
@@ -354,6 +363,54 @@ pub struct SettingsError {
     pub message: String,
 }
 
+/// What is known of a newer release, and the line above the pages about it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UpdateView {
+    pub running: Version,
+    pub known: KnownRelease,
+    pub line: Option<UpdateLine>,
+    /// Whether Settings offers *Update* now.
+    pub can_update: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KnownRelease {
+    NotAsked,
+    Asking,
+    UpToDate,
+    Available(Version),
+    CouldNotAsk,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UpdateLine {
+    Found { version: Version },
+    Downloading { version: Version, percent: u8 },
+    Waiting { version: Version },
+    Restarting,
+    Failed { version: Version, why: UpdateProblem },
+    Updated { version: Version },
+}
+
+/// A restart that waits for the window and the core of this copy to end.
+pub type RestartCell = Arc<Mutex<Option<Restart>>>;
+
+/// Whether the new program has said that it has started.
+#[derive(Clone, Default)]
+pub struct HasStarted(Arc<AtomicBool>);
+
+impl HasStarted {
+    /// Sets it: the new program has said its word.
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Whether it has been set.
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub first_run: bool,
@@ -375,6 +432,8 @@ pub struct Snapshot {
     pub notices: Vec<Notice>,
     pub activity: Activity,
     pub network: NetworkView,
+    /// `None` where updates are not offered.
+    pub update: Option<UpdateView>,
 }
 
 #[cfg(test)]
@@ -393,12 +452,14 @@ impl Snapshot {
                 port: 4010,
                 port_mapping: true,
                 overflow: false,
+                look_for_updates: true,
             },
             settings_error: None,
             rejected_saves: 0,
             notices: Vec::new(),
             activity: Activity::default(),
             network: NetworkView { sharing: true, ..Default::default() },
+            update: None,
         }
     }
 }
@@ -441,5 +502,13 @@ pub enum Command {
     SetSharing(bool),
     /// Starts the node again after it has failed.
     RetryNetwork,
+    /// Asks GitHub for a newer release now, also with the switch off.
+    CheckForUpdate,
+    /// Fetches and installs the release that is known.
+    InstallUpdate,
+    /// Drops what is being downloaded or waits to be installed.
+    CancelUpdate,
+    /// Hides the line of what is found, failed or updated until a newer version is found.
+    DismissUpdate,
     Shutdown,
 }

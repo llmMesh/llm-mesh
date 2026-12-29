@@ -2,6 +2,7 @@
 
 pub mod engines;
 pub mod network;
+pub mod update;
 
 use std::path::Path;
 use std::time::Duration;
@@ -258,6 +259,8 @@ pub struct SettingsText {
     pub port: String,
     pub port_mapping: bool,
     pub overflow: bool,
+    /// In the form only where updates are offered; kept as it is saved otherwise.
+    pub look_for_updates: bool,
 }
 
 impl SettingsText {
@@ -267,6 +270,7 @@ impl SettingsText {
             port: settings.port.to_string(),
             port_mapping: settings.port_mapping,
             overflow: settings.overflow,
+            look_for_updates: settings.look_for_updates,
         }
     }
 
@@ -277,6 +281,7 @@ impl SettingsText {
             port: parse_port(&self.port),
             port_mapping: self.port_mapping,
             overflow: self.overflow,
+            look_for_updates: self.look_for_updates,
         }
     }
 }
@@ -439,12 +444,14 @@ mod tests {
             port: " 5000 ".into(),
             port_mapping: false,
             overflow: true,
+            look_for_updates: true,
         };
         let expected = Settings {
             display_name: "Bea".into(),
             port: 5000,
             port_mapping: false,
             overflow: true,
+            look_for_updates: true,
         };
         assert_eq!(text.to_settings(), expected);
     }

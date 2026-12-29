@@ -7,13 +7,13 @@ import { Steps, Aside } from '@astrojs/starlight/components';
 import Shot from '../../../components/Shot.astro';
 import engines from '../../../assets/engines.png';
 
-You need a 64-bit Windows PC. To share a model you also need an engine that runs it, such as [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or [llama.cpp](https://github.com/ggml-org/llama.cpp). Without one, you can still use your friends' models.
+You need a 64-bit PC with Windows, or Linux (Ubuntu 22.04 or newer). To share a model you also need an engine that runs it, such as [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai) or [llama.cpp](https://github.com/ggml-org/llama.cpp). Without one, you can still use your friends' models.
 
 <Steps>
 
-1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip. There is no installer, and it needs no administrator rights. You can also [build it yourself](/llm-mesh/internals/building/).
+1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip for Windows or the `.tar.gz` for Linux. There is no installer, and it needs no administrator rights. You can also [build it yourself](/llm-mesh/internals/building/).
 
-2. **Open `llm_mesh.exe`.** Windows may say that the publisher is unknown, because the program isn't signed. *More info*, then *Run anyway*, opens it.
+2. **Open the program.** On Windows, open `llm_mesh.exe`; Windows may say that the publisher is unknown, because the program isn't signed. *More info*, then *Run anyway*, opens it. On Linux, run `./llm_mesh` in the unpacked folder. Run `./add-to-menu.sh` once to have it with its icon in the applications menu; run it again if the folder is moved, or `./add-to-menu.sh --remove` to take it out.
 
 3. **Choose a name.** This is what your friends see next to your computer.
 
@@ -40,5 +40,9 @@ Put the name of your own model in place of `qwen3.5-9b`. The Engines page shows 
 <Aside type="tip">
   Closing the window ends the app. Your friends can't use your models until you open it again.
 </Aside>
+
+## Updates
+
+On Windows, the app looks for a newer version once a day; when there is one, a line at the top says so. Press *Update*, and the new version downloads and waits for the answers in progress to finish, then the app restarts, with your settings, networks and friends kept. Whoever has 0.1.0 replaces the program by hand once, because that version does not look for new ones. On Linux, download the new archive by hand as you did the first.
 
 Next: [invite a friend](/llm-mesh/start/friends/), or [connect the tools you use](/llm-mesh/guides/clients/).

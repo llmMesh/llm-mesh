@@ -2,6 +2,7 @@
 
 mod engines;
 mod network;
+mod update;
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -19,11 +20,12 @@ use super::app::{AppView, Page, bind_pages, newest, stop_core_on_quit};
 use super::theme;
 use crate::core::CoreHandle;
 use crate::core::state::{
-    Activity, AskedBy, Command, EndpointState, EngineEntry, EngineRunning, ModelShown,
-    Notice, PortProblem, RequestRow, RequestState, ServedBy, Settings, SettingsError,
-    SettingsField, Snapshot, TimeOfDay,
+    Activity, AskedBy, Command, EndpointState, EngineEntry, EngineRunning, KnownRelease,
+    ModelShown, Notice, PortProblem, RequestRow, RequestState, ServedBy, Settings,
+    SettingsError, SettingsField, Snapshot, TimeOfDay, UpdateLine, UpdateView,
 };
 use crate::engines::EngineId;
+use crate::update::Version;
 
 /// A window on a stand-in for the core.
 struct App {
@@ -258,6 +260,21 @@ fn stopped() -> Snapshot {
 fn rejected(field: SettingsField, message: &str) -> Snapshot {
     let error = SettingsError { field, message: message.into() };
     Snapshot { settings_error: Some(error), ..stopped() }
+}
+
+/// `snapshot`, with an update that offers a newer version.
+fn with_an_update(snapshot: Snapshot) -> Snapshot {
+    let running = Version { major: 99, minor: 0, patch: 0 };
+    let version = Version { major: 99, minor: 1, patch: 0 };
+    Snapshot {
+        update: Some(UpdateView {
+            running,
+            known: KnownRelease::Available(version),
+            line: Some(UpdateLine::Found { version }),
+            can_update: true,
+        }),
+        ..snapshot
+    }
 }
 
 fn first_run() -> Snapshot {
@@ -649,6 +666,24 @@ fn the_served_by_column_goes_in_a_narrow_window(cx: &mut TestAppContext) {
     }
 }
 
+/// Where the app draws the window's frame, the shadow around it is a part of the window for gpui.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn the_shadow_of_the_window_is_no_room_for_a_column(cx: &mut TestAppContext) {
+    let (_app, cx) = activity_page(with_requests(one_of_each()), cx);
+    let handle = cx.update(|window, _| window.window_handle());
+    let tiling = gpui::Tiling::default();
+    cx.simulate_window_decorations_change(handle, gpui::Decorations::Client { tiling });
+    let shadow = cx.update(|window, _| gpui_component::window_paddings(window));
+    let shadow = shadow.left + shadow.right;
+    assert!(shadow > px(0.0));
+    let least = px(theme::SERVED_BY_MIN_WINDOW_WIDTH);
+    for (width, has_served_by) in [(least, true), (least - px(1.0), false)] {
+        cx.simulate_resize(size(width + shadow, px(640.0)));
+        assert_eq!(shows("Served by", cx), has_served_by, "at {width:?}");
+    }
+}
+
 #[gpui::test]
 fn a_long_model_name_is_cut_and_has_its_tooltip(cx: &mut TestAppContext) {
     const NAME: &str = "a-model-with-a-long-name-a-model-with-a-long-name-a-model-with-a-long-name";
@@ -908,13 +943,27 @@ const FORM: [&str; 7] = [
     "save",
 ];
 
+/// Everything in the form, from the top, where updates are offered too.
+const FORM_WITH_UPDATE: [&str; 12] = [
+    "display-name", "port", "port-mapping", "port-mapping-hint", "overflow", "overflow-hint",
+    "look-for-updates", "look-for-updates-hint", "save", "update-known", "check-now",
+    "settings-update",
+];
+
 #[gpui::test]
 fn the_form_fits_the_window_as_it_opens(cx: &mut TestAppContext) {
     let (app, cx) = settings_page(stopped(), cx);
     let (width, height) = theme::WINDOW_SIZE;
     cx.simulate_resize(size(px(width), px(height)));
-    app.publish(rejected(SettingsField::Port, "Port 5000 is in use"), cx);
+    let rejected_port = rejected(SettingsField::Port, "Port 5000 is in use");
+    app.publish(rejected_port.clone(), cx);
     for id in FORM {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(bounds.right() <= px(width - theme::CONTENT_PADDING), "{id}: {bounds:?}");
+        assert!(bounds.bottom() <= px(height - theme::CONTENT_PADDING), "{id}: {bounds:?}");
+    }
+    app.publish(with_an_update(rejected_port), cx);
+    for id in FORM_WITH_UPDATE {
         let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
         assert!(bounds.right() <= px(width - theme::CONTENT_PADDING), "{id}: {bounds:?}");
         assert!(bounds.bottom() <= px(height - theme::CONTENT_PADDING), "{id}: {bounds:?}");
@@ -926,7 +975,8 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
     let (app, cx) = settings_page(stopped(), cx);
     let (width, height) = theme::WINDOW_MIN_SIZE;
     cx.simulate_resize(size(px(width), px(height)));
-    app.publish(rejected(SettingsField::Port, "Port 5000 is in use"), cx);
+    let rejected_port = rejected(SettingsField::Port, "Port 5000 is in use");
+    app.publish(rejected_port.clone(), cx);
     let page = cx.debug_bounds("page").unwrap();
     let right = page.right() - px(theme::CONTENT_PADDING);
     let mut above = page.top();
@@ -951,6 +1001,42 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
     }
     press("enter", cx);
     assert_eq!(app.sent(), [Command::SaveSettings(stopped().settings)], "the focus is on Save");
+
+    app.publish(with_an_update(rejected_port), cx);
+    let mut above = page.top();
+    for id in &FORM_WITH_UPDATE[..10] {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(bounds.right() <= right, "{id}: {bounds:?} in {page:?}");
+        assert!(bounds.bottom() > above, "{id}: {bounds:?}");
+        above = bounds.bottom();
+    }
+    for id in ["check-now", "settings-update"] {
+        let bounds = cx.debug_bounds(id).unwrap();
+        assert!(bounds.right() <= right, "{id}: {bounds:?} in {page:?}");
+        assert!(bounds.top() >= above, "{id}: {bounds:?} above {above:?}");
+    }
+    for (text, switch) in [
+        ("port-mapping-label", "port-mapping"),
+        ("overflow-label", "overflow"),
+        ("look-for-updates-label", "look-for-updates"),
+    ] {
+        let [text, switch] = [text, switch].map(|id| cx.debug_bounds(id).unwrap());
+        assert!(text.right() < switch.left(), "{text:?} runs into {switch:?}");
+    }
+    press("ctrl-1 ctrl-4", cx);
+    click("port", cx);
+    press("tab tab tab tab", cx);
+    assert_eq!(focused(cx), "Save");
+    for id in ["overflow", "overflow-hint", "look-for-updates", "look-for-updates-hint", "save"] {
+        let bounds = cx.debug_bounds(id).unwrap();
+        assert!(inside(bounds, page), "{id}: {bounds:?} in {page:?}");
+    }
+    press("tab", cx);
+    assert_eq!(focused(cx), "Check now");
+    assert!(inside(cx.debug_bounds("check-now").unwrap(), page));
+    press("tab", cx);
+    assert_eq!(focused(cx), "Update");
+    assert!(inside(cx.debug_bounds("settings-update").unwrap(), page));
 }
 
 /// `rejected`, as the `count`th since the launch.

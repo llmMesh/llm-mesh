@@ -94,6 +94,7 @@ fn member(number: u8, state: MemberState, link: Link) -> MemberStatus {
         rtt: (link != Link::None).then_some(RTT),
         failed_punches: 0,
         no_direct_link: false,
+        other_version: None,
         since: Duration::ZERO,
     }
 }

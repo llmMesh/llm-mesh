@@ -9,20 +9,27 @@ use futures::channel::mpsc::UnboundedReceiver;
 use mesh_net::wire::PeerStatus;
 
 use crate::config::{Config, Loaded};
-use crate::core::state::{Snapshot, TimeOfDay};
+use crate::core::state::{HasStarted, RestartCell, Snapshot, TimeOfDay};
+use crate::core::updates::Times;
 use crate::core::{self, AtWork, CoreDeps, CoreHandle, Inbox};
 use crate::engines::{self, Address, Engine, EngineControl, Leads, LookupId, News};
 use crate::network::life::{
     Membership, NodeControl, NodeNews, NodeProblem, NodeSink, StartNode, node_control,
 };
 use crate::proxy::{
-    self, Endpoint, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem, ServingCell,
-    Wiring,
+    self, Endpoint, Gate, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
+    ServingCell, Wiring,
 };
+use crate::update::restart::After;
+use crate::update::{UpdateControl, UpdateSink};
 
 const CORE_TICK: Duration = Duration::from_millis(200);
 /// A second more than the node may take to end, so that it is not cut off at the very end of that.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Starts the update thread.
+pub type StartUpdate =
+    Box<dyn FnOnce(UpdateSink) -> std::io::Result<Arc<dyn UpdateControl>> + Send>;
 
 /// What a machine is started with. The rest is the same for all.
 pub struct Outside {
@@ -33,13 +40,32 @@ pub struct Outside {
     /// The ports of this computer at which engines are looked for.
     pub engine_ports: Vec<u16>,
     pub start_node: StartNode,
+    /// How to start the update thread. `None` where no asset is released for this system.
+    pub start_update: Option<StartUpdate>,
+    /// How this copy came to run after an update.
+    pub after: Option<After>,
+    /// Where the restart waits until the window and the core are gone.
+    pub restart: RestartCell,
+    /// Set once the new program has said that it has started.
+    pub has_started: HasStarted,
     /// The local time of day. Must not block.
     pub clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
 }
 
 /// Starts it with what its settings folder holds. The receiver gets every published snapshot.
 pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc<Snapshot>>) {
-    let config_path = outside.config_dir.join("config.json");
+    let Outside {
+        config_dir,
+        defaults,
+        engine_ports,
+        start_node,
+        start_update,
+        after,
+        restart,
+        has_started,
+        clock,
+    } = outside;
+    let config_path = config_dir.join("config.json");
     let (config, config_set_aside) = match Config::load_from(&config_path) {
         Loaded::Config(config) => (Some(config), None),
         Loaded::FirstRun => (None, None),
@@ -48,6 +74,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
 
     let (serving, members) = (ServingCell::default(), MembersCell::default());
     let may_leave = MayLeave::default();
+    let gate = Gate::default();
     // Nobody asks before the core has said what it is.
     let own = OwnStatus::new(PeerStatus {
         name: String::new(),
@@ -63,26 +90,36 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         members: members.clone(),
         events: inbox.request_sink(),
         news: inbox.news_sink(),
+        gate: gate.clone(),
     };
     let at_work = AtWork::default();
     let has_work = at_work.clone();
     let busy = Arc::new(move |engine| has_work.has(engine));
     let engines: Arc<dyn EngineControl> =
-        match engines::start(outside.engine_ports, busy, inbox.engine_sink()) {
+        match engines::start(engine_ports, busy, inbox.engine_sink()) {
             Ok(follower) => Arc::new(follower),
             Err(e) => {
                 eprintln!("engines: cannot start: {e}");
                 Arc::new(NoFollower(inbox.engine_sink()))
             }
         };
+    let update_control = match start_update {
+        Some(start) => match start(inbox.update_sink()) {
+            Ok(control) => Some(control),
+            Err(e) => {
+                eprintln!("update: cannot start: {e}");
+                None
+            }
+        },
+        None => None,
+    };
     let news = inbox.node_sink();
-    let networks_path = outside.config_dir.join("networks.json");
-    let keys_path = outside.config_dir.join("engine-keys.json");
+    let networks_path = config_dir.join("networks.json");
+    let keys_path = config_dir.join("engine-keys.json");
     let (endpoint, node): (Arc<dyn Endpoint>, Arc<dyn NodeControl>) =
         match proxy::start(wiring, Limits::APP) {
             Ok(proxy) => {
-                let node =
-                    node_control(outside.config_dir, outside.start_node, proxy.clone(), news);
+                let node = node_control(config_dir, start_node, proxy.clone(), news);
                 (Arc::new(proxy), Arc::new(node))
             }
             Err(e) => {
@@ -95,20 +132,26 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         config_path,
         config,
         config_set_aside,
-        defaults: outside.defaults,
+        defaults,
         endpoint,
         engines,
         at_work,
         keys_path,
         serving,
         own,
+        gate,
         may_leave,
         members,
         networks_path,
         node,
-        clock: outside.clock,
+        clock,
         tick: CORE_TICK,
         shutdown_timeout: SHUTDOWN_TIMEOUT,
+        update_control,
+        restart,
+        has_started,
+        after,
+        update_times: Times::APP,
     };
     core::spawn(deps, inbox)
 }
@@ -151,5 +194,7 @@ impl NodeControl for NoNode {
         }
     }
 
-    fn stop(&self) {}
+    fn stop(&self) -> bool {
+        true
+    }
 }

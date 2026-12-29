@@ -59,15 +59,19 @@ fn a_node_says_where_it_is_while_it_is_online() {
     let node = hidden(&net);
     let way = way_to(&node, 1);
     assert!(way.peer == id_of(&node));
-    // Its place at the relay, without its own id.
-    let own = node.listeners().into_iter().filter(is_relayed);
-    let own = own.map(|addr| {
+    // Its place at the relay, without its own id. The relay names more of its own addresses, on
+    // which nobody has reached it.
+    let is_own = |addr: Multiaddr| {
         let mut parts: Vec<_> = addr.iter().collect();
         parts.pop_if(|part| *part == Protocol::P2p(way.peer));
-        parts.into_iter().collect::<Multiaddr>()
-    });
-    // The relay names more of its own addresses, on which nobody has reached it.
-    assert!(own.collect::<Vec<_>>().contains(&way.addrs[0]));
+        is_relayed(&addr) && parts.into_iter().collect::<Multiaddr>() == way.addrs[0]
+    };
+    // The library tells of the place first, and then that it listens there.
+    let begun = Instant::now();
+    while !node.listeners().into_iter().any(is_own) {
+        assert!(begun.elapsed() < secs(10), "it listens elsewhere");
+        thread::sleep(Duration::from_millis(20));
+    }
     // Nobody finds it in what is printed, whole or in parts.
     let printed = format!("{node:?} {:#?}", node.status());
     assert!(!printed.contains(&way.to_string()) && !printed.contains("p2p-circuit"));

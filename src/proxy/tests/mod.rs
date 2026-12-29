@@ -31,6 +31,7 @@ mod asking;
 mod engines;
 mod friends;
 mod generate;
+mod leaving;
 mod limits;
 pub(crate) mod loaders;
 mod members;
@@ -65,6 +66,7 @@ const LIMITS: Limits = Limits {
     write_stall: PATIENCE,
     member_stall: PATIENCE,
     drain: Duration::from_secs(5),
+    linger_after_drain: Duration::from_secs(30),
     second_look: PATIENCE,
     error_text: PATIENCE,
     member_answer: 16 * 1024 * 1024,
@@ -92,7 +94,8 @@ fn proxy_with(serving: Vec<ServedEngine>, limits: Limits) -> (Proxy, u16, Receiv
 /// Without any members, whose news nobody hears.
 fn wiring(serving: ServingCell, own: OwnStatus, events: Sink) -> Wiring {
     let (may_leave, members) = (MayLeave::default(), MembersCell::default());
-    Wiring { serving, own, may_leave, members, events, news: Arc::new(|_| {}) }
+    let gate = Gate::default();
+    Wiring { serving, own, may_leave, members, events, news: Arc::new(|_| {}), gate }
 }
 
 /// What members are told at first: this machine shares.
@@ -770,6 +773,7 @@ struct Rig {
     own: OwnStatus,
     may_leave: MayLeave,
     members: MembersCell,
+    gate: Gate,
     news: Receiver<PeerNews>,
     events: Receiver<Event>,
     seen: Vec<Event>,
@@ -802,12 +806,13 @@ impl Rig {
             sender.send(news).ok();
         });
         let wiring = Wiring { news: news_sink, ..wiring(cell.clone(), own.clone(), sink) };
-        let (may_leave, members) = (wiring.may_leave.clone(), wiring.members.clone());
+        let (may_leave, members, gate) =
+            (wiring.may_leave.clone(), wiring.members.clone(), wiring.gate.clone());
         let proxy = start(wiring, limits).unwrap();
         let (opened, port) = open_any(&proxy);
         opened();
         let (serving, seen) = (cell, Vec::new());
-        Self { proxy, port, serving, own, may_leave, members, news, events, seen, panics }
+        Self { proxy, port, serving, own, may_leave, members, gate, news, events, seen, panics }
     }
 
     /// A client that reaches the proxy over a pipe, which holds at most `capacity` bytes.

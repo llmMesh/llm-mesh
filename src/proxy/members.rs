@@ -19,10 +19,11 @@ use mesh_net::wire::{self, PeerStatus};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep_until, timeout, timeout_at};
+use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use super::answer::{AnswerBody, Pieces, Taken, figures_of_whole, is_event_stream};
 use super::contract::{Figures, Outcome, OwnStatus, PeerStream, ServedEngine};
+use super::gate::Kept;
 use super::generate::{Answered, Refusal, Terms, generate_on, not_offered, work_on};
 use super::outgoing::{Outgoing, renamed, told};
 use super::queue::Turn;
@@ -120,32 +121,55 @@ impl Asked {
 async fn answer_one(place: Place, stream: PeerStream, app: App) {
     let PeerStream { peer, io, hold } = stream;
     let (limits, hold) = (app.limits, Cell::new(Some(hold)));
-    let answer = move |request: Request| {
-        let asked = Asked::of(&request);
-        // At once: until then a better connection can take the place of the one that carries this.
-        // The status is only asked for again on that one.
-        if let Asked::Answer = asked
-            && let Some(hold) = hold.take()
-        {
-            hold();
-        }
-        let app = app.clone();
-        async move {
-            let answer = match asked {
-                Asked::Status => status(&app.own, &request),
-                Asked::Answer => {
-                    let named = named_model(request.headers());
-                    generate_on(Terms::Member { peer, named }, app, request).await
-                }
-                Asked::Nothing => not_found(request).await,
-            };
-            Ok::<_, Infallible>(closing(answer))
+    // The pass of the request that was answered is kept here until the stream is over and the
+    // member has closed its end.
+    let kept = Kept::default();
+    let answer = {
+        let kept = kept.clone();
+        move |mut request: Request| {
+            let asked = Asked::of(&request);
+            // At once: until then a better connection can take the place of the one that carries
+            // this. The status is only asked for again on that one.
+            if let Asked::Answer = asked
+                && let Some(hold) = hold.take()
+            {
+                hold();
+            }
+            request.extensions_mut().insert(kept.clone());
+            let app = app.clone();
+            async move {
+                let answer = match asked {
+                    Asked::Status => status(&app.own, &request),
+                    Asked::Answer => {
+                        let named = named_model(request.headers());
+                        generate_on(Terms::Member { peer, named }, app, request).await
+                    }
+                    Asked::Nothing => not_found(request).await,
+                };
+                Ok::<_, Infallible>(closing(answer))
+            }
         }
     };
     let socket = Socket::new(io, limits.write_stall, limits.drain);
     let socket = socket.for_one_request(limits.member_stall);
+    let watcher = socket.clone();
     serve_connection(socket, limits, answer).await;
     drop(place);
+    // The stream ends here, but `mesh-net` keeps the connection that an accepter held for
+    // `ACCEPTER_LINGERS` after that, so what was sent may still be on its way to the member. If
+    // the member has not closed its end, hold the pass that long.
+    let still_on_its_way =
+        kept.holds() && watcher.is_shutting_down() && !watcher.has_ended();
+    drop(watcher);
+    if still_on_its_way {
+        let linger = limits.linger_after_drain;
+        tokio::spawn(async move {
+            sleep(linger).await;
+            drop(kept);
+        });
+    } else {
+        drop(kept);
+    }
 }
 
 /// The model that is to answer, if the request names one by a name that can be read.

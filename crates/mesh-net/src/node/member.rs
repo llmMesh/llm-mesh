@@ -15,7 +15,10 @@ use libp2p::request_response::{self, Codec, ProtocolSupport, cbor};
 use serde::{Deserialize, Serialize};
 
 use super::TestSwitches;
+use crate::OtherVersion;
 
+/// Whoever changes what machines say so that older copies cannot follow raises this number, also
+/// for a change to `STATUS_PATH` or to how announcements and proofs are made.
 const PROTOCOL: StreamProtocol = StreamProtocol::new("/mesh-net/member/3");
 /// Of a request, and of an answer.
 pub(super) const MAX_LEN: usize = 4096;
@@ -23,6 +26,56 @@ pub(super) const MAX_LEN: usize = 4096;
 pub(super) const MOST_HOME_ADDRS: usize = 32;
 /// A challenge without an answer by then has none.
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
+/// What the protocols of a peer's introduction say of its version, against ours: `None` if it
+/// names neither of our protocols, `Some(None)` if it speaks ours, and the other version otherwise.
+/// If the member protocols name other numbers only, their verdict decides; if they name ours or
+/// none, `/mesh-net/http/` decides when it is named. Among numbers that are not ours the highest
+/// decides. What after the prefix is no number is ignored.
+pub(super) fn fits(protocols: &[StreamProtocol]) -> Option<Option<OtherVersion>> {
+    let member = version(protocols, &PROTOCOL);
+    let http = version(protocols, &super::streams::PROTOCOL);
+    match member {
+        Some(Some(version)) => Some(Some(version)),
+        Some(None) => Some(http.flatten()),
+        None => http,
+    }
+}
+
+fn version(protocols: &[StreamProtocol], ours: &StreamProtocol) -> Option<Option<OtherVersion>> {
+    let ours = ours.as_ref();
+    let at = ours.rfind('/')? + 1;
+    let (prefix, digits) = ours.split_at(at);
+    let ours = parse_number(digits)?;
+    let mut highest: Option<u32> = None;
+    for protocol in protocols {
+        let Some(number) = protocol
+            .as_ref()
+            .strip_prefix(prefix)
+            .and_then(parse_number)
+        else {
+            continue;
+        };
+        if number == ours {
+            return Some(None);
+        }
+        highest = Some(highest.map_or(number, |seen| seen.max(number)));
+    }
+    let highest = highest?;
+    let version = if highest > ours {
+        OtherVersion::Newer
+    } else {
+        OtherVersion::Older
+    };
+    Some(Some(version))
+}
+
+fn parse_number(digits: &str) -> Option<u32> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) enum Request {
@@ -396,5 +449,93 @@ mod tests {
             padded.resize(len, 0);
             assert_eq!(wire::to_answer(&padded[..]).is_ok(), sound, "{len}");
         }
+    }
+
+    fn protocols(names: &[&'static str]) -> Vec<StreamProtocol> {
+        names.iter().map(|name| StreamProtocol::new(name)).collect()
+    }
+
+    #[test]
+    fn a_member_protocol_of_our_number_fits() {
+        assert_eq!(fits(&protocols(&["/mesh-net/member/3"])), Some(None));
+    }
+
+    #[test]
+    fn a_member_protocol_below_ours_is_older() {
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/2"])),
+            Some(Some(OtherVersion::Older))
+        );
+    }
+
+    #[test]
+    fn a_member_protocol_above_ours_is_newer() {
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/4"])),
+            Some(Some(OtherVersion::Newer))
+        );
+    }
+
+    #[test]
+    fn two_member_protocols_below_and_above_are_judged_by_the_highest() {
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/2", "/mesh-net/member/4"])),
+            Some(Some(OtherVersion::Newer))
+        );
+    }
+
+    #[test]
+    fn our_member_protocol_among_another_fits() {
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/3", "/mesh-net/member/4"])),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn no_mesh_protocol_says_nothing() {
+        assert_eq!(fits(&[]), None);
+    }
+
+    #[test]
+    fn a_member_protocol_that_is_no_number_is_ignored() {
+        assert_eq!(fits(&protocols(&["/mesh-net/member/x"])), None);
+    }
+
+    #[test]
+    fn a_member_that_fits_leaves_an_http_of_another_number_to_decide() {
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/3", "/mesh-net/http/2"])),
+            Some(Some(OtherVersion::Newer))
+        );
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/member/3", "/mesh-net/http/0"])),
+            Some(Some(OtherVersion::Older))
+        );
+    }
+
+    #[test]
+    fn a_member_that_fits_and_http_of_our_number_fit() {
+        let protocols = protocols(&["/mesh-net/member/3", "/mesh-net/http/1"]);
+        assert_eq!(fits(&protocols), Some(None));
+    }
+
+    #[test]
+    fn when_member_and_http_both_differ_member_decides() {
+        let protocols = protocols(&["/mesh-net/member/2", "/mesh-net/http/3"]);
+        assert_eq!(fits(&protocols), Some(Some(OtherVersion::Older)));
+    }
+
+    #[test]
+    fn without_a_member_protocol_http_decides() {
+        assert_eq!(fits(&protocols(&["/mesh-net/http/1"])), Some(None));
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/http/2"])),
+            Some(Some(OtherVersion::Newer))
+        );
+        assert_eq!(
+            fits(&protocols(&["/mesh-net/http/0"])),
+            Some(Some(OtherVersion::Older))
+        );
     }
 }

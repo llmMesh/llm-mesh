@@ -2,7 +2,8 @@
 
 use gpui::{
     App, ClickEvent, Context, Div, Entity, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::Role, div, px,
+    Pixels, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, accesskit::Role, div,
+    px,
     relative, text,
 };
 use gpui_component::{
@@ -12,7 +13,7 @@ use gpui_component::{
     input::{Input, InputState},
     notification::{Notification, NotificationType},
     tooltip::Tooltip,
-    v_flex,
+    v_flex, window_corner_radii, window_paddings,
 };
 
 use super::app::{AppView, Page};
@@ -20,6 +21,24 @@ use super::present::{self, Tone};
 use super::theme::{self, StatusKind};
 use crate::app_name;
 use crate::core::state::{Command, Notice};
+
+/// Rounds `surface`, which fills the window, like the window itself. Nothing else cuts
+/// it off there. Only on Linux, where the app draws the frame, is the window round for gpui.
+pub fn rounded_as_window<E: Styled>(surface: E, window: &Window, cx: &App) -> E {
+    let corners = window_corner_radii(window, cx);
+    surface
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right)
+}
+
+/// How wide the window is without the shadow around it, which belongs to it where the app draws the
+/// frame.
+pub fn window_width(window: &Window) -> Pixels {
+    let shadow = window_paddings(window);
+    window.viewport_size().width - shadow.left - shadow.right
+}
 
 /// The app mark and name.
 pub fn brand(cx: &App) -> Div {

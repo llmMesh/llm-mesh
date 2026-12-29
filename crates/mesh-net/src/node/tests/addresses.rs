@@ -163,37 +163,35 @@ fn punches() -> Manners {
     }
 }
 
-/// Whether `addr` stands in `stream` in any form in which an address can travel.
+/// Whether `addr` stands in `stream` in any form in which an address can travel. The same number at the
+/// other protocol is somebody else's: the system gives those out from one range.
 fn tells(stream: &[u8], addr: &Multiaddr) -> bool {
     let mut parts = addr.iter();
-    let (Some(Protocol::Ip4(ip)), Some(Protocol::Tcp(port) | Protocol::Udp(port))) =
-        (parts.next(), parts.next())
-    else {
-        panic!("no address of the usual kind");
+    let (ip, over, port) = match (parts.next(), parts.next()) {
+        (Some(Protocol::Ip4(ip)), Some(Protocol::Tcp(port))) => (ip, "tcp", port),
+        (Some(Protocol::Ip4(ip)), Some(Protocol::Udp(port))) => (ip, "udp", port),
+        _ => panic!("no address of the usual kind"),
     };
-    forms(ip, port)
+    forms(ip, over, port)
         .iter()
         .any(|form| stream.windows(form.len()).any(|at| at == form))
 }
 
 /// Every port here has five digits, so that none begins like another one.
-fn forms(ip: Ipv4Addr, port: u16) -> Vec<Vec<u8>> {
+fn forms(ip: Ipv4Addr, over: &str, port: u16) -> Vec<Vec<u8>> {
     assert!(port >= 10_000);
     let as_multiaddr = |text: String| text.parse::<Multiaddr>().unwrap().to_vec();
     let mapped = ip.to_ipv6_mapped();
     // An address over IPv6 that has this one in it ends like it.
     let mut forms = vec![
-        as_multiaddr(format!("/ip4/{ip}/tcp/{port}")),
-        as_multiaddr(format!("/ip4/{ip}/udp/{port}")),
-        as_multiaddr(format!("/ip6/{mapped}/tcp/{port}")),
-        as_multiaddr(format!("/ip6/{mapped}/udp/{port}")),
+        as_multiaddr(format!("/ip4/{ip}/{over}/{port}")),
+        as_multiaddr(format!("/ip6/{mapped}/{over}/{port}")),
         [&ip.octets()[..], &port.to_be_bytes()].concat(),
         [&ip.octets()[..], &port.to_le_bytes()].concat(),
         SocketAddrV4::new(ip, port).to_string().into_bytes(),
         format!("[{mapped}]:{port}").into_bytes(),
         // Whatever address stands before it in a text.
-        format!("/tcp/{port}").into_bytes(),
-        format!("/udp/{port}").into_bytes(),
+        format!("/{over}/{port}").into_bytes(),
     ];
     // As a list of numbers, which is how the messages hold their bytes.
     let lists: Vec<_> = forms.iter().map(|form| numbers(form)).collect();
@@ -220,7 +218,7 @@ fn streams_for(protocol: &StreamProtocol, heard: &[Vec<u8>]) -> Vec<Vec<u8>> {
 #[test]
 fn an_address_is_found_in_every_form() {
     let addr: Multiaddr = "/ip4/127.0.0.1/udp/54321/quic-v1".parse().unwrap();
-    let in_v6: Multiaddr = "/ip6/::ffff:127.0.0.1/tcp/54321".parse().unwrap();
+    let in_v6: Multiaddr = "/ip6/::ffff:127.0.0.1/udp/54321".parse().unwrap();
     let home = Request::Home {
         number: 1,
         addrs: vec![addr.to_vec()],
@@ -235,8 +233,11 @@ fn an_address_is_found_in_every_form() {
     ] {
         assert!(tells(&told, &addr), "{told:?}");
     }
-    let other = tcp(54322).to_vec();
-    assert!(!tells(&other, &addr));
+    let next: Multiaddr = "/ip4/127.0.0.1/udp/54322/quic-v1".parse().unwrap();
+    for other in [next, tcp(54321)] {
+        assert!(!tells(&other.to_vec(), &addr), "{other}");
+        assert!(!tells(other.to_string().as_bytes(), &addr), "{other}");
+    }
 }
 
 /// Everybody who is connected gets it. Relays and servers know the way back without it.
@@ -645,7 +646,8 @@ fn this_pc_moves_into_the_friend_s_home_network_and_finds_the_way() {
 }
 
 /// Its machine went without a word, so the old link is not known to be dead before two pings have
-/// gone unanswered.
+/// gone unanswered. The node pings so seldom that this takes longer than the friend needs to come
+/// back, on a busy machine too. All is over TCP, for QUIC gives a silent link up after 10 s.
 #[test]
 fn a_friend_that_crashed_and_comes_back_through_a_relay_gets_both_again() {
     // The addresses at home, and the hole punch.
@@ -665,6 +667,7 @@ fn a_friend_comes_back(is_at_home: bool) {
     if !is_at_home {
         both = switches();
     }
+    both.no_quic = true;
     let start_with = |identity, test| {
         let mut options = options(net.bootstrap());
         options.identity = identity;
@@ -679,7 +682,11 @@ fn a_friend_comes_back(is_at_home: bool) {
     while smaller.peer_id() > identity().peer_id() {
         smaller = Identity::throwaway();
     }
-    let node = start_with(smaller, both);
+    let seldom = TestSwitches {
+        pings_every: Some(secs(600)),
+        ..both
+    };
+    let node = start_with(smaller, seldom);
     let friend = start_with(identity(), both);
     let (me, peer) = (id_of(&node), id_of(&friend));
     let has_direct = |status: &Status, peer| {
@@ -691,14 +698,10 @@ fn a_friend_comes_back(is_at_home: bool) {
             has_direct(status, other)
         });
     }
-    // Any other goes within 20 s, and is not to be taken for the old one.
-    let direct = |node: &Handle| {
-        let links = node.links_to(peer).into_iter();
-        let direct = links.filter(|(_, link)| is_direct(*link));
-        direct.map(|(id, _)| id).collect::<Vec<_>>()
-    };
-    let old = direct(&node);
     let _frozen = friend.freeze();
+    // From here on nothing ends the old link but the node, once it has the new one.
+    let mut old = node.links_to(peer).into_iter();
+    assert!(old.any(|(_, link)| is_direct(link)), "the old link is known to be dead");
     // Only the node can dial it at home, so it is to be told where that is.
     let back = start_with(
         identity(),
@@ -716,10 +719,6 @@ fn a_friend_comes_back(is_at_home: bool) {
     let status = wait_until(&back, secs(60), "a direct link again", |status| {
         has_direct(status, me)
     });
-    assert!(
-        direct(&node).iter().any(|link| old.contains(link)),
-        "the old link was known to be dead"
-    );
     if is_at_home {
         // It has been told the address that this one comes from.
         wait_until(&back, secs(10), "a home link", |status| {

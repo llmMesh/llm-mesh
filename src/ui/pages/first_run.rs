@@ -54,9 +54,14 @@ fn finish(view: &mut AppView, cx: &mut Context<AppView>) {
     cx.notify();
 }
 
-pub fn render(card: &FirstRun, notices: &[Notice], cx: &mut Context<AppView>) -> AnyElement {
+pub fn render(
+    card: &FirstRun,
+    notices: &[Notice],
+    window: &Window,
+    cx: &mut Context<AppView>,
+) -> AnyElement {
     let notices = widgets::notices(notices, cx).map(|list| list.w(px(theme::FIRST_RUN_WIDTH)));
-    v_flex()
+    widgets::rounded_as_window(v_flex(), window, cx)
         .size_full()
         .bg(cx.theme().background)
         .text_size(px(theme::TEXT_BODY))

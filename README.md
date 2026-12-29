@@ -20,7 +20,7 @@ You run Ollama, LM Studio or llama.cpp as usual. LLM Mesh joins your computer an
 cargo run --release -p llm_mesh
 ```
 
-Windows is supported. The code compiles on Linux, but the window hasn't been tried there. More in [Build it yourself](https://llmmesh.github.io/llm-mesh/internals/building/).
+Windows and Linux (Ubuntu 22.04 or newer) are supported. More in [Build it yourself](https://llmmesh.github.io/llm-mesh/internals/building/).
 
 ## License
 

@@ -12,54 +12,66 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     h_flex,
     scroll::{Scrollbar, ScrollbarAxis, ScrollbarHandle},
-    v_flex,
+    v_flex, window_corner_radii,
 };
 
 use super::app::{AppView, Page};
 use super::widgets::{
-    brand, notices, notify_copied, page_link, settings_link, status_dot,
+    brand, notices, notify_copied, page_link, rounded_as_window, settings_link, status_dot,
 };
-use super::{pages, present, theme};
+use super::{pages, present, theme, update};
 
 pub fn render(
     view: &AppView,
     window: &Window,
     cx: &mut Context<AppView>,
 ) -> impl IntoElement + use<> {
-    v_flex()
+    rounded_as_window(v_flex(), window, cx)
         .size_full()
         .bg(cx.theme().background)
         .text_size(px(theme::TEXT_BODY))
         // The library's default title bar background is a gradient; Paper uses none.
         // The hairline under it belongs to the main area, so that bar and sidebar read as one.
-        .child(title_bar(view, cx))
+        .child(title_bar(view, window, cx))
         .child(
             h_flex()
                 .flex_1()
                 .min_h_0()
                 .items_stretch()
-                .child(sidebar(view, cx))
+                .child(sidebar(view, window, cx))
                 .child(main_area(view, window, cx)),
         )
 }
 
 /// Lies above the layer of a dialog, which would take the clicks on the window's own buttons. It is
 /// dimmed like the rest nevertheless; what dims it takes no clicks.
-fn title_bar(view: &AppView, cx: &App) -> impl IntoElement + use<> {
+fn title_bar(view: &AppView, window: &Window, cx: &App) -> impl IntoElement + use<> {
     let bar = TitleBar::new().bg(cx.theme().title_bar).border_b_0();
     let dim = view.has_dialog().then(|| {
-        div().absolute().inset_0().bg(cx.theme().overlay).debug_selector(|| "title-bar-dim".into())
+        let corners = window_corner_radii(window, cx);
+        div()
+            .absolute()
+            .inset_0()
+            .rounded_tl(corners.top_left)
+            .rounded_tr(corners.top_right)
+            .bg(cx.theme().overlay)
+            .debug_selector(|| "title-bar-dim".into())
     });
     deferred(div().flex_none().relative().occlude().child(bar).children(dim))
         .with_priority(theme::TITLE_BAR_PRIORITY)
 }
 
-fn sidebar(view: &AppView, cx: &mut Context<AppView>) -> impl IntoElement + use<> {
+fn sidebar(
+    view: &AppView,
+    window: &Window,
+    cx: &mut Context<AppView>,
+) -> impl IntoElement + use<> {
     v_flex()
         .flex_none()
         .w(px(theme::SIDEBAR_WIDTH))
         .justify_between()
         .pt_px() // the height of the hairline above the main area, to keep the rows level
+        .rounded_bl(window_corner_radii(window, cx).bottom_left)
         .bg(cx.theme().sidebar)
         .border_r_1()
         .border_color(cx.theme().sidebar_border)
@@ -190,6 +202,9 @@ fn main_area(
                     pages::actions(view, cx).map(|actions| div().flex_none().child(actions)),
                 ),
         )
+        .children(update::line(view, cx).map(|line| {
+            line.flex_none().px(px(theme::CONTENT_PADDING)).pb(px(theme::SPACE_MD))
+        }))
         .children(notices(&view.snapshot.notices, cx).map(|notices| {
             notices.flex_none().px(px(theme::CONTENT_PADDING)).pb(px(theme::SPACE_MD))
         }))

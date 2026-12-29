@@ -97,6 +97,7 @@ fn found_peer_is_dialled_once() {
             rtt: None,
             failed_punches: 0,
             no_direct_link: false,
+            other_version: None,
             since: secs(3),
         }]
     );

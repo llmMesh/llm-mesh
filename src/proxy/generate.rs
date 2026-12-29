@@ -31,6 +31,7 @@ use super::choose::{Own, for_member, is_same, names};
 use super::contract::{Asker, Event, EventKind, Outcome, RequestId, ServedEngine, Server};
 use super::elsewhere::{Went, elsewhere};
 use super::errors;
+use super::gate::{Kept, hold_response};
 use super::members::{answer_member, look_again};
 use super::report::Report;
 use super::server::{App, closing, json, not_found};
@@ -189,8 +190,40 @@ pub async fn generate_on(terms: Terms, app: App, request: Request) -> Response {
     let Some(way) = terms.way(request.uri().path()) else { return not_found(request).await };
     let asker = terms.asker();
     let id = new_id(&app);
-    let refuse = |model, refusal| refuse(&app, id, asker, model, refusal);
+    // A member's new request is refused before it gets a pass, so that one that keeps its end
+    // open cannot hold up the closing for `drain` and the linger after it.
+    if matches!(terms, Terms::Member { .. }) && app.own.is_leaving() {
+        let refusal = Refusal { unread: true, ..not_sharing() };
+        return refuse(&app, id, asker, terms.named().map(cleaned), refusal);
+    }
+    // Nothing gets in once the gate is closed; one that does keeps it from closing until its
+    // answer has left this program.
+    let Some(pass) = app.gate.enter() else {
+        return refuse(&app, id, asker, None, restarting());
+    };
+    let written = request.extensions().get::<Written>().cloned();
+    let kept = request.extensions().get::<Kept>().cloned();
+    let response = generate_passed(terms, way, app, request, id, asker).await;
+    if let Some(kept) = kept {
+        kept.put(pass);
+        response
+    } else if let Some(written) = written {
+        hold_response(response, pass, written)
+    } else {
+        drop(pass);
+        response
+    }
+}
 
+async fn generate_passed(
+    terms: Terms,
+    way: Way,
+    app: App,
+    request: Request,
+    id: RequestId,
+    asker: Asker,
+) -> Response {
+    let refuse = |model, refusal| refuse(&app, id, asker, model, refusal);
     let named = || terms.named().map(cleaned);
 
     let (head, body) = request.into_parts();
@@ -357,8 +390,8 @@ fn refused(report: Report, refusal: Refusal) -> Response {
 pub struct Refusal {
     pub status: StatusCode,
     body: String,
-    /// The client may try again soon.
-    retry: bool,
+    /// How long the client may wait before trying again, if it should.
+    retry: Option<&'static str>,
     /// The request's body was not read to its end.
     unread: bool,
 }
@@ -366,7 +399,7 @@ pub struct Refusal {
 impl Refusal {
     pub fn new(status: StatusCode, message: &str, kind: &str, code: &str) -> Self {
         let body = errors::error_body(message, kind, code);
-        Self { status, body, retry: false, unread: false }
+        Self { status, body, retry: None, unread: false }
     }
 
     fn invalid(status: StatusCode, message: &str, code: &str) -> Self {
@@ -379,8 +412,8 @@ impl Refusal {
 
     pub fn answer(self) -> Response {
         let mut answer = json(self.status, self.body);
-        if self.retry {
-            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+        if let Some(after) = self.retry {
+            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static(after));
         }
         if self.unread { closing(answer) } else { answer }
     }
@@ -389,7 +422,17 @@ impl Refusal {
 fn queue_full() -> Refusal {
     let message = "Too many requests are waiting";
     let status = StatusCode::TOO_MANY_REQUESTS;
-    Refusal { retry: true, ..Refusal::new(status, message, "rate_limit_error", "queue_full") }
+    Refusal {
+        retry: Some("5"),
+        ..Refusal::new(status, message, "rate_limit_error", "queue_full")
+    }
+}
+
+/// Refused by a closed gate: the endpoint is about to close.
+fn restarting() -> Refusal {
+    let message = "The app is restarting. Try again in a moment.";
+    let refusal = Refusal::unavailable(message, "restarting");
+    Refusal { retry: Some("10"), unread: true, ..refusal }
 }
 
 fn not_sharing() -> Refusal {
@@ -413,7 +456,7 @@ pub fn several_models(served: &[String]) -> Refusal {
     Refusal {
         status: StatusCode::BAD_REQUEST,
         body: errors::several_models(served),
-        retry: false,
+        retry: None,
         unread: false,
     }
 }
@@ -427,7 +470,7 @@ pub fn model_not_found(asked: &str, served: &[String]) -> Refusal {
     Refusal {
         status: StatusCode::NOT_FOUND,
         body: errors::model_not_found(&repeated(asked), served),
-        retry: false,
+        retry: None,
         unread: false,
     }
 }
@@ -460,7 +503,7 @@ fn not_json() -> Refusal {
 /// All bodies together are as large as they may be.
 fn busy() -> Refusal {
     let message = "The requests under way already take all the memory they may";
-    Refusal { retry: true, unread: true, ..Refusal::unavailable(message, "busy") }
+    Refusal { retry: Some("5"), unread: true, ..Refusal::unavailable(message, "busy") }
 }
 
 const TOO_LARGE: &str = "request_too_large";
@@ -625,7 +668,7 @@ fn asked_model(body: &[u8], is_trimmed: bool) -> Result<Option<String>, Refusal>
 /// one that is `asked` for in the body has to be that one too. Space around a name does not matter:
 /// a header cannot keep it.
 fn find_offered(app: &App, named: Option<&str>, asked: Option<&str>) -> Result<Own, Refusal> {
-    if !app.own.is_sharing() {
+    if !app.own.is_sharing() || app.own.is_leaving() {
         return Err(not_sharing());
     }
     let named = named.ok_or_else(model_required)?;

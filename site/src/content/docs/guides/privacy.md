@@ -33,6 +33,10 @@ Your friends' machines are found through the public IPFS network, so some traces
 
 Someone who goes to the trouble of running many IPFS computers around your network's entry can hide a friend's machine from you, or delay a first meeting. They can't join, and they can't read anything. Friends you have met before are called directly, without that detour.
 
+## What GitHub sees
+
+On Windows the app asks GitHub for the newest version 30 seconds after it starts, and then once a day. GitHub sees your internet address and the time, as with any website; nothing else about you is sent, no version and no name. The switch **Look for new versions** in Settings stops this. Pressing *Check now* asks GitHub too, and *Update* downloads the new version from GitHub. On Linux the app never asks.
+
 ## If a code gets out
 
 Whoever has the code is a member. Create a new network, invite the people you want, and leave the old one.

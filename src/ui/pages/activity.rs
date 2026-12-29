@@ -12,7 +12,7 @@ use crate::ui::present::{self, Tone};
 use crate::ui::theme::{self, StatusKind};
 use crate::ui::widgets::{
     self, cut, machine_name, message, section_label, settings_link, stat_tile, stat_value,
-    status_dot, surface, tone_color, truncated, with_tooltip,
+    status_dot, surface, tone_color, truncated, window_width, with_tooltip,
 };
 
 pub fn content(view: &AppView, window: &Window, cx: &mut Context<AppView>) -> AnyElement {
@@ -20,7 +20,7 @@ pub fn content(view: &AppView, window: &Window, cx: &mut Context<AppView>) -> An
     let below = if requests.is_empty() {
         empty(view, cx).into_any_element()
     } else {
-        let width = window.viewport_size().width;
+        let width = window_width(window);
         let room = Room {
             from: width >= px(theme::FROM_MIN_WINDOW_WIDTH),
             served_by: width >= px(theme::SERVED_BY_MIN_WINDOW_WIDTH),

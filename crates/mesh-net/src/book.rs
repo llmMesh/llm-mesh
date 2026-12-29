@@ -562,6 +562,7 @@ impl Book {
             rtt: member.rtt,
             failed_punches: member.failed_punches,
             no_direct_link: member.no_direct_link,
+            other_version: None,
             since: member.since,
         };
         self.members.iter().map(status).collect()

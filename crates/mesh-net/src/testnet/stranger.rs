@@ -72,6 +72,8 @@ pub(crate) struct Manners {
     pub relayed: bool,
     /// Takes part in hole punches, and begins one with whoever comes through a relay.
     pub punches: bool,
+    /// What it speaks as its member protocol, `/mesh-net/member/<member>`.
+    pub member: u32,
 }
 
 /// It says nothing, and does no more than it has to.
@@ -83,6 +85,7 @@ impl Default for Manners {
             clings: false,
             relayed: false,
             punches: false,
+            member: 3,
         }
     }
 }
@@ -93,6 +96,7 @@ pub(crate) type Prove = dyn Fn(PeerId, PeerId, &[u8]) -> Vec<u8> + Send + Sync;
 /// Dropping it stops it.
 pub(crate) struct Stranger {
     pub peer_id: PeerId,
+    member: StreamProtocol,
     seen: Arc<Mutex<Seen>>,
     heard: Heard,
     /// Closed to stop it.
@@ -140,9 +144,20 @@ pub(super) struct Raw;
 impl Stranger {
     /// Announces itself under the keys of a network to the servers in `bootstrap`, again and again.
     pub(crate) fn start(bootstrap: Vec<Multiaddr>, keys: &NetworkKeys, manners: Manners) -> Self {
+        Self::start_as(Keypair::generate_ed25519(), bootstrap, keys, manners)
+    }
+
+    /// The same, with an identity of the caller's, so that it can come back as the same peer.
+    pub(crate) fn start_as(
+        keypair: Keypair,
+        bootstrap: Vec<Multiaddr>,
+        keys: &NetworkKeys,
+        manners: Manners,
+    ) -> Self {
         let (key, sealing) = (dht_key(&keys.discovery), keys.announcement);
-        let keypair = Keypair::generate_ed25519();
         let peer_id = keypair.public().to_peer_id();
+        let member = StreamProtocol::try_from_owned(format!("/mesh-net/member/{}", manners.member))
+            .expect("a protocol begins with a slash");
         let seen = Arc::<Mutex<Seen>>::default();
         let heard = Heard::default();
         let (orders, ordered) = unbounded_channel();
@@ -150,20 +165,33 @@ impl Stranger {
             .name("test-stranger".into())
             .spawn({
                 let (seen, heard) = (seen.clone(), heard.clone());
+                let swarm_member = member.clone();
+                let live_member = member.clone();
                 move || {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
                         .build()
                         .unwrap();
                     runtime.block_on(async {
-                        let swarm = swarm(keypair, heard, manners.punches);
-                        live(swarm, bootstrap, key, sealing, manners, &seen, ordered).await;
+                        let swarm = swarm(keypair, heard, manners.punches, swarm_member);
+                        live(
+                            swarm,
+                            bootstrap,
+                            key,
+                            sealing,
+                            manners,
+                            live_member,
+                            &seen,
+                            ordered,
+                        )
+                        .await;
                     });
                 }
             })
             .unwrap();
         Self {
             peer_id,
+            member,
             seen,
             heard,
             orders: Some(orders),
@@ -211,7 +239,7 @@ impl Stranger {
 
     /// Sends `say` to `peer`, which must be connected. `None` if it does not answer.
     pub(crate) fn ask(&self, peer: PeerId, say: Say) -> Option<Vec<u8>> {
-        let answered = self.send(peer, PROTOCOL, say);
+        let answered = self.send(peer, self.member.clone(), say);
         answered.recv_timeout(Duration::from_secs(20)).ok()
     }
 
@@ -265,7 +293,12 @@ fn punch(me: PeerId) -> dcutr::Behaviour {
 }
 
 /// Must be called within a tokio runtime.
-fn swarm(keypair: Keypair, heard: Heard, punches: bool) -> Swarm<Behaviour> {
+fn swarm(
+    keypair: Keypair,
+    heard: Heard,
+    punches: bool,
+    member: StreamProtocol,
+) -> Swarm<Behaviour> {
     let me = keypair.public().to_peer_id();
     // By hand, as the library's builder does it: that one leaves no room to hear what comes through
     // a relay.
@@ -302,7 +335,7 @@ fn swarm(keypair: Keypair, heard: Heard, punches: bool) -> Swarm<Behaviour> {
                 punch: punches.then(|| punch(me)).into(),
                 member: request_response::Behaviour::with_codec(
                     Raw,
-                    [(PROTOCOL, ProtocolSupport::Full)],
+                    [(member, ProtocolSupport::Full)],
                     config.clone(),
                 ),
                 http: request_response::Behaviour::with_codec(
@@ -324,6 +357,7 @@ async fn live(
     key: [u8; 34],
     sealing: [u8; 32],
     manners: Manners,
+    member: StreamProtocol,
     seen: &Mutex<Seen>,
     mut ordered: UnboundedReceiver<Order>,
 ) {
@@ -430,14 +464,14 @@ async fn live(
                         response,
                     } => {
                         if let (Some(answer), Say::Bytes(bytes)) =
-                            (waiting.remove(&(PROTOCOL, request_id)), response)
+                            (waiting.remove(&(member.clone(), request_id)), response)
                         {
                             let _ = answer.send(bytes);
                         }
                     }
                 },
                 Event::OutboundFailure { request_id, .. } => {
-                    waiting.remove(&(PROTOCOL, request_id));
+                    waiting.remove(&(member.clone(), request_id));
                 }
                 _ => {}
             },

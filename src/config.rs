@@ -1,7 +1,7 @@
 //! Per-user configuration: where it lives on disk, its defaults, and loading and saving it.
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -25,6 +25,12 @@ pub struct Config {
     /// Whether members may answer for this machine when it is busy.
     #[serde(default)]
     pub overflow: bool,
+    /// Whether to ask GitHub for a newer release once a day.
+    #[serde(default = "on")]
+    pub look_for_updates: bool,
+    /// The version that failed to run or to start, not offered in the line again.
+    #[serde(default)]
+    pub failed_update: Option<String>,
     /// In the order of the list. Their keys are in a file of their own.
     #[serde(default, deserialize_with = "usable_engines")]
     pub engines: Vec<SavedEngine>,
@@ -78,6 +84,18 @@ pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+/// Where to keep an unusable file. What an older one holds cannot be had again, so that is only
+/// replaced when nine are there.
+pub fn free_name(path: &Path) -> PathBuf {
+    let numbers = ["", "2", "3", "4", "5", "6", "7", "8", "9"];
+    let mut names = numbers.map(|number| with_suffix(path, &format!(".bad{number}"))).into_iter();
+    let last = names.next_back().expect("nine names");
+    let is_free = |name: &PathBuf| {
+        std::fs::symlink_metadata(name).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+    };
+    names.find(is_free).unwrap_or(last)
+}
+
 /// Renames an unusable file to `bad`, in place of what is there, and logs why, for the `part` of
 /// the program that it belongs to. Returns where it is now: a file that cannot be renamed is still
 /// where it was.
@@ -107,16 +125,17 @@ impl Config {
             sharing: true,
             port_mapping: true,
             overflow: false,
+            look_for_updates: true,
+            failed_update: None,
             engines: Vec::new(),
         }
     }
 
-    /// An unusable file (unreadable or not valid config JSON) is renamed to `<name>.bad`, so
+    /// An unusable file (unreadable or not valid config JSON) is renamed to a [`free_name`], so
     /// the next save does not destroy it.
     pub fn load_from(path: &Path) -> Loaded {
         let unusable = |reason: &dyn std::fmt::Display| {
-            let bad = with_suffix(path, ".bad");
-            Loaded::SetAside { kept_as: set_aside("config", path, bad, reason) }
+            Loaded::SetAside { kept_as: set_aside("config", path, free_name(path), reason) }
         };
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -165,6 +184,8 @@ mod tests {
             sharing: false,
             port_mapping: true,
             overflow: true,
+            look_for_updates: false,
+            failed_update: Some("0.3.0".into()),
             engines: vec![SavedEngine { address: "nas:8080".into(), name: "vLLM".into() }],
         };
         c.save_to(&p).unwrap(); // creates parent folders
@@ -193,9 +214,26 @@ mod tests {
             sharing: true,
             port_mapping: true,
             overflow: false,
+            look_for_updates: true,
+            failed_update: None,
             engines: Vec::new(),
         };
         assert_eq!(load(json), Loaded::Config(expected));
+    }
+
+    #[test]
+    fn a_file_of_0_1_0_loads_with_the_update_switch_on() {
+        let json = r#"{
+            "display_name": "Ada",
+            "port": 5000,
+            "sharing": true,
+            "port_mapping": true,
+            "overflow": false,
+            "engines": []
+        }"#;
+        let Loaded::Config(config) = load(json) else { panic!("{json}") };
+        assert!(config.look_for_updates);
+        assert_eq!(config.failed_update, None);
     }
 
     #[test]
@@ -257,6 +295,19 @@ mod tests {
         assert_eq!(Config::load_from(&p), Loaded::SetAside { kept_as: kept_as.clone() });
         assert!(kept_as.exists());
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn a_second_unusable_file_does_not_replace_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.json");
+        for (content, name) in [("{ one", "config.json.bad"), ("{ two", "config.json.bad2")] {
+            std::fs::write(&p, content).unwrap();
+            let kept_as = dir.path().join(name);
+            assert_eq!(Config::load_from(&p), Loaded::SetAside { kept_as });
+        }
+        let content = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!([content("config.json.bad"), content("config.json.bad2")], ["{ one", "{ two"]);
     }
 
     #[test]

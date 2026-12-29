@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "llm_mesh"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Share the AI models on your computers with friends, with no server in between"
 repository = "https://github.com/llmMesh/llm-mesh"
@@ -17,6 +17,10 @@ mesh-net = { path = "crates/mesh-net" }
 boringtun = "0.7.1"
 ed25519-dalek = { version = "3.0.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "win-system-proxy"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 tokio = { version = "1.55.0", features = ["macros", "net", "rt", "sync", "time"] }
@@ -36,7 +40,15 @@ socket2 = { version = "0.6.7", features = ["all"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Without these two it builds all the same, and then runs without a window.
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
 libc = "0.2.192"
+# To tell the user why the window cannot open when started from the menu (`src/ui/no_window.rs`).
+notify-rust = "4.19.1"
+# To hand the desktop's activation token to this app's own Wayland window (`src/ui/raise.rs`).
+raw-window-handle = "0.6.2"
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 
 [dev-dependencies]
 mesh-net = { path = "crates/mesh-net", features = ["test-net"] }

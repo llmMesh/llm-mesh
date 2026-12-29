@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use libp2p::multiaddr::Protocol;
 use libp2p::request_response::OutboundRequestId;
 use libp2p::swarm::ConnectionId;
-use libp2p::{Multiaddr, PeerId};
+use libp2p::{Multiaddr, PeerId, StreamProtocol};
 use tokio::sync::Notify;
 
 use super::discovery::{AnnounceKeys, Key};
@@ -44,7 +44,7 @@ use crate::keys::{NetworkKeys, Says, hello, hello_matches, proof, proof_matches}
 use crate::memory::{Friend, NO_TIME};
 use crate::schedule::lookup_due;
 use crate::seal::{Minutes, minutes};
-use crate::{Link, Lookup, MemberState, NetworkId, NetworkStatus, Way};
+use crate::{Link, Lookup, MemberState, NetworkId, NetworkStatus, OtherVersion, Way};
 
 /// Announcers taken from one lookup. Whoever holds the code can announce any number.
 const MAX_ANNOUNCERS: usize = 64;
@@ -90,6 +90,8 @@ pub(super) struct Networks {
     challenges: HashMap<OutboundRequestId, Sent>,
     /// Who has shown that it holds a network's code.
     proven: Proven,
+    /// What each peer said of its version in its introduction, of another than ours.
+    other_versions: HashMap<PeerId, OtherVersion>,
     /// When to disconnect the peers whose last challenge ended without a proof, or that have left.
     unproven: HashMap<PeerId, Instant>,
     /// One for each peer of each network that was left, until it knows.
@@ -268,6 +270,7 @@ impl Networks {
             dials: Vec::new(),
             challenges: HashMap::new(),
             proven: Proven::default(),
+            other_versions: HashMap::new(),
             unproven: HashMap::new(),
             partings: Vec::new(),
             next_tick: now,
@@ -393,6 +396,7 @@ impl Networks {
             });
             self.todo.push_back(Todo::TellLeft(peer, id));
         }
+        self.forget_unneeded_versions();
         Some(left.key())
     }
 
@@ -511,6 +515,7 @@ impl Networks {
         if !self.is_needed(&peer) && self.peers().any(|connected| connected == peer) {
             self.unproven.entry(peer).or_insert(now + UNPROVEN_LASTS);
         }
+        self.forget_unneeded_versions();
     }
 
     /// The machines that announce `key`, one at a time, as a lookup finds them. Each address comes with
@@ -680,6 +685,7 @@ impl Networks {
             self.proven.gone(peer);
             self.unproven.remove(&peer);
         }
+        self.forget_unneeded_versions();
     }
 
     /// The connection `gone` to `peer` has ended. If one that was spared is now the best there is, it
@@ -1103,6 +1109,7 @@ impl Networks {
             }
         }
         self.every_book(now, Book::tick);
+        self.forget_unneeded_versions();
     }
 
     /// When to call [`Self::tick`] if nothing happens before.
@@ -1251,13 +1258,57 @@ impl Networks {
         dialled.chain(asked).collect()
     }
 
+    /// `peer` said in its introduction what it speaks. What is kept of its version lasts while it
+    /// is connected or listed in a book.
+    pub(super) fn introduced(&mut self, peer: PeerId, protocols: &[StreamProtocol]) {
+        match super::member::fits(protocols) {
+            None => {}
+            Some(None) => {
+                self.other_versions.remove(&peer);
+            }
+            Some(Some(version)) => {
+                let is_known =
+                    self.peers().any(|connected| connected == peer) || self.is_listed(&peer);
+                if is_known {
+                    self.other_versions.insert(peer, version);
+                } else {
+                    self.other_versions.remove(&peer);
+                }
+            }
+        }
+    }
+
+    /// What `peer` said of its version, if it is of another one than ours.
+    #[cfg(test)]
+    pub(super) fn other_version(&self, peer: &PeerId) -> Option<OtherVersion> {
+        self.other_versions.get(peer).copied()
+    }
+
+    /// Drops what is known of a version that is no longer of a peer that is connected or listed.
+    fn forget_unneeded_versions(&mut self) {
+        if self.other_versions.is_empty() {
+            return;
+        }
+        let connected: HashSet<_> = self.peers().collect();
+        let joined = &self.joined;
+        let is_listed = |peer: &PeerId| joined.values().any(|joined| joined.book.lists(peer));
+        self.other_versions
+            .retain(|peer, _| connected.contains(peer) || is_listed(peer));
+    }
+
     /// Sorted by network id.
     pub(super) fn status(&self) -> Vec<NetworkStatus> {
-        let status = |(id, joined): (&NetworkId, &Joined)| NetworkStatus {
-            id: *id,
-            announced: joined.announced,
-            looked_up: joined.looked_up,
-            members: joined.book.members(),
+        let status = |(id, joined): (&NetworkId, &Joined)| {
+            let mut members = joined.book.members();
+            for member in &mut members {
+                member.other_version = self.other_versions.get(&member.peer_id).copied();
+            }
+            NetworkStatus {
+                id: *id,
+                announced: joined.announced,
+                looked_up: joined.looked_up,
+                members,
+            }
         };
         self.joined.iter().map(status).collect()
     }

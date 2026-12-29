@@ -240,6 +240,8 @@ fn each_state_of_a_machine_is_a_word_beside_a_dot(cx: &mut TestAppContext) {
         (NoDirectLink, "No direct link", None),
         (NotResponding, "Not responding", None),
         (Offline, "Offline", None),
+        (OlderVersion, "Older version", None),
+        (NewerVersion, "Newer version", None),
     ] {
         let machines = vec![machine(1, "Anna", state, network)];
         // This machine's own word is another one.
@@ -259,6 +261,22 @@ fn each_state_of_a_machine_is_a_word_beside_a_dot(cx: &mut TestAppContext) {
     point_at("name-you", cx);
     point_at(cell("state", 1), cx);
     assert!(is_there("tooltip-Your routers don't let these two machines connect.", cx));
+    for (state, id) in [
+        (
+            OlderVersion,
+            "tooltip-This friend's app is too old to connect with yours. Ask them to update it.",
+        ),
+        (
+            NewerVersion,
+            "tooltip-This friend's app is too new to connect with yours. Update your app.",
+        ),
+    ] {
+        let machines = vec![machine(1, "Anna", state, network)];
+        app.publish(friends(network, vec![], machines), cx);
+        point_at("name-you", cx);
+        point_at(cell("state", 1), cx);
+        assert!(is_there(id, cx), "{state:?}");
+    }
 }
 
 #[gpui::test]

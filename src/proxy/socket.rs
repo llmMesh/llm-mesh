@@ -6,7 +6,7 @@
 use std::future::poll_fn;
 use std::io::{self, ErrorKind, IoSlice};
 use std::pin::{Pin, pin};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -110,13 +110,78 @@ impl<S> Clone for Socket<S> {
 
 /// Tells whoever makes an answer what has become of it. Clones share the one count.
 #[derive(Clone, Default)]
-pub struct Written(Arc<AtomicU64>);
+pub struct Written(Arc<WrittenInner>);
+
+#[derive(Default)]
+struct WrittenInner {
+    count: AtomicU64,
+    /// The socket is over: nothing more will be flushed.
+    ended: AtomicBool,
+    /// What is to be let go once a flush has completed after its target, or the socket has ended.
+    waiting: Mutex<Vec<(u64, Box<dyn FnOnce() + Send>)>>,
+}
 
 impl Written {
     /// How often all that hyper had to send had been written. When it has risen, everything that
     /// was passed to hyper before is with the client.
     pub fn count(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+        self.0.count.load(Ordering::Relaxed)
+    }
+
+    /// Runs `release` once a flush has completed after `target`, or once the socket has ended.
+    pub fn release_after(&self, target: u64, release: impl FnOnce() + Send + 'static) {
+        let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let done = self.0.ended.load(Ordering::Relaxed)
+            || self.0.count.load(Ordering::Relaxed) > target;
+        if done {
+            drop(waiting);
+            release();
+            return;
+        }
+        waiting.push((target, Box::new(release)));
+    }
+
+    /// Runs `release` when the socket ends, and not before.
+    pub fn release_at_end(&self, release: impl FnOnce() + Send + 'static) {
+        let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.0.ended.load(Ordering::Relaxed) {
+            drop(waiting);
+            release();
+            return;
+        }
+        waiting.push((u64::MAX, Box::new(release)));
+    }
+
+    fn flushed(&self) {
+        let count = self.0.count.fetch_add(1, Ordering::Relaxed) + 1;
+        let ready: Vec<_> = {
+            let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ready = Vec::new();
+            let mut left = Vec::new();
+            for (target, release) in waiting.drain(..) {
+                if count > target {
+                    ready.push(release);
+                } else {
+                    left.push((target, release));
+                }
+            }
+            *waiting = left;
+            ready
+        };
+        for release in ready {
+            release();
+        }
+    }
+
+    fn end(&self) {
+        self.0.ended.store(true, Ordering::Relaxed);
+        let ready: Vec<_> = {
+            let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            waiting.drain(..).map(|(_, release)| release).collect()
+        };
+        for release in ready {
+            release();
+        }
     }
 }
 
@@ -144,6 +209,10 @@ struct Shared<S> {
     draining: Option<Pin<Box<Sleep>>>,
     /// The sending side is closed.
     closed: bool,
+    /// Closing the sending side was begun, and so the answer was over.
+    shutting_down: bool,
+    /// The client has closed its end, or the connection has ended.
+    saw_end: bool,
 }
 
 /// The client takes nothing of what is to be written.
@@ -172,6 +241,8 @@ impl<S: Io> Socket<S> {
             stalled: None,
             draining: None,
             closed: false,
+            shutting_down: false,
+            saw_end: false,
         })))
     }
 
@@ -192,6 +263,16 @@ impl<S: Io> Socket<S> {
 
     pub fn written(&self) -> Written {
         self.lock().written.clone()
+    }
+
+    /// Whether the sending side was closed for an answer that is over, or its closing was begun.
+    pub fn is_shutting_down(&self) -> bool {
+        self.lock().shutting_down
+    }
+
+    /// Whether the client has closed its end, or the connection has ended.
+    pub fn has_ended(&self) -> bool {
+        self.lock().saw_end
     }
 
     /// Wraps the body of a request, to know when all of it has been read.
@@ -270,6 +351,9 @@ impl<S: Io> Shared<S> {
             Poll::Ready(Err(_)) => true,
             Poll::Pending => false,
         };
+        if has_left {
+            self.saw_end = true;
+        }
         if has_left
             && self.flushing
             && let Poll::Ready(Ok(())) = Pin::new(&mut self.stream).poll_flush(cx)
@@ -281,7 +365,7 @@ impl<S: Io> Shared<S> {
 
     fn flushed(&mut self) {
         self.flushing = false;
-        self.written.0.fetch_add(1, Ordering::Relaxed);
+        self.written.flushed();
     }
 
     /// Passes on the result of a write or a flush, or an error if the client has stalled for too
@@ -306,6 +390,12 @@ impl<S: Io> Shared<S> {
         });
         ready!(stall.timer.as_mut().poll(cx));
         Poll::Ready(Err(ErrorKind::TimedOut.into()))
+    }
+}
+
+impl<S> Drop for Shared<S> {
+    fn drop(&mut self) {
+        self.written.end();
     }
 }
 
@@ -372,6 +462,7 @@ impl<S: Io> AsyncWrite for Socket<S> {
     /// may have to wait before it can be closed, and nobody else would end that.
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self.lock();
+        this.shutting_down = true;
         let limit = this.drain;
         let timer = this.draining.get_or_insert_with(|| Box::pin(sleep(limit)));
         if !this.closed {

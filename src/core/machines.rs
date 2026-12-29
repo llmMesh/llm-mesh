@@ -1,14 +1,15 @@
 //! The other machines of this machine's networks: who has proved to be one, what each last said,
 //! and what is shown of it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use mesh_net::wire::{self, PeerModel, PeerStatus};
-use mesh_net::{Link, MemberState, MemberStatus, NetworkId, NetworkStatus, PeerId};
+use mesh_net::{Link, MemberState, MemberStatus, NetworkId, NetworkStatus, OtherVersion, PeerId};
 
 use super::state::{LinkShown, Machine, MachineName, MachineState};
-use crate::names::{is_blank, is_invisible, made_fit};
+use crate::names::{fit, is_invisible};
+use crate::network::names_file::{NamesFile, SavedName};
 use crate::proxy::{self, Member, PeerNews, can_be_asked_for};
 
 /// What a machine is called that has not said a name that can be shown.
@@ -32,16 +33,19 @@ pub struct Machines {
     listed: HashMap<(NetworkId, PeerId), Connection>,
     /// This machine's own name, as names are counted.
     own_name: String,
+    /// The last names of friends, as `friend-names.json` is to have them.
+    names: NamesFile,
+    /// The shown name, without the mark, for which each peer is marked.
+    marked: HashMap<PeerId, String>,
 }
 
 struct Known {
     /// Where it has proved to be a member. Never empty.
     networks: HashSet<NetworkId>,
-    /// Fit to be shown. `None` until it says one.
+    /// Fit to be shown. `None` until it says one, or after it has said one that cannot be shown.
     name: Option<String>,
-    /// The end of its id goes behind the name. Once it does, it stays while the name does: names
-    /// are not to change with every machine that comes or goes.
-    is_marked: bool,
+    /// It has said a blank name, and so is shown as unnamed while it says nothing.
+    said_nothing: bool,
     connection: Connection,
     /// Since when it has said nothing over a direct connection, which is the only one it can be
     /// asked over: its last status, or the beginning of that connection. `None` without one.
@@ -57,10 +61,16 @@ struct Connection {
     rtt: Option<Duration>,
     no_direct_link: bool,
     is_verified: bool,
+    other_version: Option<OtherVersion>,
 }
 
-const NO_CONNECTION: Connection =
-    Connection { link: Link::None, rtt: None, no_direct_link: false, is_verified: false };
+const NO_CONNECTION: Connection = Connection {
+    link: Link::None,
+    rtt: None,
+    no_direct_link: false,
+    is_verified: false,
+    other_version: None,
+};
 
 impl Machines {
     /// Takes in what the node says of the networks that are `joined`; of others it can still say
@@ -85,25 +95,48 @@ impl Machines {
                     }
                     MemberState::Verified => {
                         self.known.entry(peer).or_insert_with(Known::new).networks.insert(id);
+                        self.names.add_network(peer, id);
                     }
                     MemberState::Connecting | MemberState::Unreachable => {}
                 }
                 gone.remove(&peer);
                 self.listed.insert((id, peer), Connection::of(member));
             }
+            for peer in &gone {
+                self.names.remove_network(*peer, id);
+            }
             self.forget_in(id, |peer| gone.contains(peer));
         }
         self.connect(now);
+        self.tidy_names();
         self.mark_names();
     }
 
-    /// Has each machine be connected as the networks it is listed in say.
-    fn connect(&mut self, now: Instant) {
+    /// Everybody that the node lists, by peer id, in each network.
+    fn listed_by_network(&self) -> BTreeMap<NetworkId, Vec<PeerId>> {
+        let mut listed: BTreeMap<NetworkId, Vec<PeerId>> = BTreeMap::new();
+        for (id, peer) in self.listed.keys() {
+            listed.entry(*id).or_default().push(*peer);
+        }
+        for peers in listed.values_mut() {
+            peers.sort_unstable();
+        }
+        listed
+    }
+
+    /// How each machine is connected, all networks taken together.
+    fn connections(&self) -> HashMap<PeerId, Connection> {
         let mut connections: HashMap<PeerId, Connection> = HashMap::new();
         for ((_, peer), listed) in &self.listed {
             let connection = connections.entry(*peer).or_insert(NO_CONNECTION);
             *connection = connection.and(*listed);
         }
+        connections
+    }
+
+    /// Has each machine be connected as the networks it is listed in say.
+    fn connect(&mut self, now: Instant) {
+        let connections = self.connections();
         for (peer, known) in &mut self.known {
             known.connect(connections.get(peer).copied().unwrap_or(NO_CONNECTION), now);
         }
@@ -118,18 +151,55 @@ impl Machines {
         let PeerNews::Status { mut status, at, .. } = news else { return };
         status.models = askable(status.models);
         let name = fit(&status.name, wire::MAX_NAME);
-        if name != known.name {
-            known.name = name;
-            known.is_marked = false;
-        }
+        known.name = name.clone();
+        known.said_nothing = name.is_none();
         known.quiet_since = known.quiet_since.map(|_| at);
         known.heard = Some((status, at));
+        if let Some(name) = name {
+            let networks = self.saved_networks(&peer);
+            self.names.friends.insert(peer, SavedName { name, networks });
+        }
+        self.tidy_names();
         self.mark_names();
     }
 
     /// This machine is called `name` from now on.
     pub fn set_own_name(&mut self, name: &str) {
         self.own_name = counted(name);
+        self.mark_names();
+    }
+
+    /// The names that were read at the start, to show and to keep.
+    pub fn set_names(&mut self, names: NamesFile) {
+        self.names = names;
+    }
+
+    /// What `friend-names.json` is to say.
+    pub fn names(&mut self) -> &NamesFile {
+        self.tidy_names();
+        &self.names
+    }
+
+    /// Takes what another copy has written into the file. What this copy heard in this run wins;
+    /// networks are joined, and networks that this machine is not in are dropped.
+    pub fn merge_names(&mut self, disk: NamesFile, joined: impl Fn(NetworkId) -> bool) {
+        let mut merged = disk;
+        for (peer, ours) in &self.names.friends {
+            let heard = self.known.get(peer).is_some_and(|known| known.name.is_some());
+            match merged.friends.get_mut(peer) {
+                Some(theirs) => {
+                    theirs.networks.extend(ours.networks.iter().copied());
+                    if heard {
+                        theirs.name = ours.name.clone();
+                    }
+                }
+                None => {
+                    merged.friends.insert(*peer, ours.clone());
+                }
+            }
+        }
+        merged.keep_only(|id| joined(id));
+        self.names = merged;
         self.mark_names();
     }
 
@@ -140,18 +210,24 @@ impl Machines {
             known.networks.retain(|id| joined(*id));
             !known.networks.is_empty()
         });
+        self.names.keep_only(|id| joined(id));
         self.connect(now);
+        self.tidy_names();
+        self.mark_names();
     }
 
     /// There is no node any more, and so no connection and nobody to hear.
     pub fn disconnect(&mut self, now: Instant) {
         self.listed.clear();
         self.connect(now);
+        self.mark_names();
     }
 
-    /// Those that are verified now, for the proxy.
+    /// Those that are verified now, for the proxy. One whose version does not fit is not asked.
     pub fn members(&self) -> Vec<Member> {
-        let verified = self.known.iter().filter(|(_, known)| known.connection.is_verified);
+        let verified = self.known.iter().filter(|(_, known)| {
+            known.connection.is_verified && known.connection.other_version.is_none()
+        });
         let member = |(peer, known): (&PeerId, &Known)| Member {
             peer: *peer,
             direct: known.connection.is_direct(),
@@ -163,17 +239,121 @@ impl Machines {
     /// What `peer` is called now. One without a name is told apart by its id.
     pub fn name_of(&self, peer: PeerId) -> MachineName {
         match self.known.get(&peer) {
-            Some(known) if known.name.is_some() => known.shown_name(&peer),
-            _ => marked(UNNAMED, &peer),
+            Some(_) => match self.base_name(&peer) {
+                Some(base) => {
+                    let is_marked = self.marked.get(&peer).is_some_and(|marked| marked == base);
+                    named(base, is_marked, &peer)
+                }
+                None => marked(UNNAMED, &peer),
+            },
+            None => marked(UNNAMED, &peer),
         }
     }
 
     /// What is shown at `now`, by name. `order` is that of the networks.
     pub fn shown(&self, order: &[NetworkId], now: Instant) -> Vec<Machine> {
-        let shown = self.known.iter().map(|(peer, known)| known.shown(*peer, order, now));
-        let mut machines: Vec<_> = shown.collect();
+        let connections = self.connections();
+        let mut peers: BTreeSet<PeerId> = self.known.keys().copied().collect();
+        for (peer, connection) in &connections {
+            if connection.other_version.is_some() {
+                peers.insert(*peer);
+            }
+        }
+        let mut machines: Vec<_> = peers
+            .into_iter()
+            .map(|peer| {
+                let known = self.known.get(&peer);
+                let connection = match known {
+                    Some(known) => known.connection,
+                    None => connections.get(&peer).copied().unwrap_or(NO_CONNECTION),
+                };
+                self.machine(peer, known, connection, order, now)
+            })
+            .collect();
         machines.sort_by_cached_key(|machine| (compared(&machine.name), machine.peer));
         machines
+    }
+
+    /// Makes what is shown of one machine, whether it has proved itself or only says another
+    /// version of the protocols.
+    fn machine(
+        &self,
+        peer: PeerId,
+        known: Option<&Known>,
+        connection: Connection,
+        order: &[NetworkId],
+        now: Instant,
+    ) -> Machine {
+        let base = self.base_name(&peer);
+        let plain = base.unwrap_or(UNNAMED);
+        let is_marked = self.marked.get(&peer).is_some_and(|marked| marked == plain);
+        let MachineName { name, mark } = named(plain, is_marked, &peer);
+        let (state, status) = match (connection.other_version, known) {
+            (Some(version), _) => (version_state(version), None),
+            (None, Some(known)) => (known.state(now), known.telling(now)),
+            (None, None) => (MachineState::Offline, None),
+        };
+        let sharing = status.filter(|status| status.sharing);
+        let models = sharing.map_or(&[][..], |status| &status.models);
+        let shown_model = |model: &PeerModel| {
+            fit(&model.name, wire::MAX_MODEL_NAME).unwrap_or_else(|| UNNAMED.into())
+        };
+        let networks = order
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.known.get(&peer).is_some_and(|known| known.networks.contains(id))
+                    || self
+                        .listed
+                        .get(&(*id, peer))
+                        .is_some_and(|connection| connection.other_version.is_some())
+            })
+            .collect();
+        Machine {
+            peer,
+            name,
+            mark,
+            networks,
+            state,
+            models: models.iter().map(shown_model).collect(),
+            running: status.map_or(0, |status| status.running),
+            waiting: status.map_or(0, |status| status.waiting),
+            tokens_per_sec: average_speed(models),
+            link: link_of(connection),
+        }
+    }
+
+    /// The plain name of `peer`, from what it said in this run or from the file, if there is one.
+    fn base_name(&self, peer: &PeerId) -> Option<&str> {
+        if let Some(known) = self.known.get(peer) {
+            if let Some(name) = known.name.as_deref() {
+                return Some(name);
+            }
+            if known.said_nothing {
+                return None;
+            }
+        }
+        self.names.friends.get(peer).map(|saved| saved.name.as_str())
+    }
+
+    /// The networks of `peer` in the file, with those where it has proved itself added.
+    fn saved_networks(&self, peer: &PeerId) -> BTreeSet<NetworkId> {
+        let mut networks = self
+            .names
+            .friends
+            .get(peer)
+            .map(|saved| saved.networks.clone())
+            .unwrap_or_default();
+        if let Some(known) = self.known.get(peer) {
+            networks.extend(known.networks.iter().copied());
+        }
+        networks
+    }
+
+    /// Keeps the friends per network within the most there may be, those listed first.
+    fn tidy_names(&mut self) {
+        let listed = self.listed_by_network();
+        self.names.limit(&listed);
     }
 
     fn forget_in(&mut self, id: NetworkId, which: impl Fn(&PeerId) -> bool) {
@@ -186,20 +366,46 @@ impl Machines {
     }
 
     /// Marks the names that are there twice, or that could be taken for this machine's, for a marked
-    /// one, for two names, or for the dash that stands for nobody.
+    /// one, for two names, or for the dash that stands for nobody. Only machines that are shown
+    /// count: a name in the file marks nobody while its machine is not there. A mark stays while
+    /// the shown name stays and the machine is shown.
     fn mark_names(&mut self) {
+        let connections = self.connections();
+        let mut peers: BTreeSet<PeerId> = self.known.keys().copied().collect();
+        for (peer, connection) in &connections {
+            if connection.other_version.is_some() {
+                peers.insert(*peer);
+            }
+        }
+        let mut shown: BTreeMap<PeerId, (String, bool)> = BTreeMap::new();
+        for peer in peers {
+            let base = self.base_name(&peer);
+            let plain = base.unwrap_or(UNNAMED).to_string();
+            let nameless_version = base.is_none()
+                && connections
+                    .get(&peer)
+                    .is_some_and(|connection| connection.other_version.is_some());
+            shown.insert(peer, (plain, nameless_version));
+        }
+        self.marked
+            .retain(|peer, name| shown.get(peer).is_some_and(|(plain, _)| plain == name));
         let taken = [self.own_name.clone(), counted(YOU), counted(THIS_MACHINE)];
         let mut counts: HashMap<_, u32> = taken.into_iter().map(|name| (name, 1)).collect();
-        for known in self.known.values() {
-            *counts.entry(counted(known.name())).or_default() += 1;
+        for (plain, _) in shown.values() {
+            *counts.entry(counted(plain)).or_default() += 1;
         }
-        for known in self.known.values_mut() {
-            let name = counted(known.name());
+        for (peer, (plain, nameless_version)) in &shown {
+            let name = counted(plain);
             let looks_marked = name.chars().rev().nth(MARK_LENGTH).is_some_and(is_dot);
             // Where several machines are named, there is a comma between them.
             let looks_like_two = name.contains(is_comma);
-            if looks_marked || looks_like_two || is_wordless(&name) || counts[&name] > 1 {
-                known.is_marked = true;
+            if looks_marked
+                || looks_like_two
+                || is_wordless(&name)
+                || counts[&name] > 1
+                || *nameless_version
+            {
+                self.marked.insert(*peer, plain.clone());
             }
         }
     }
@@ -212,16 +418,27 @@ impl Connection {
             rtt: member.rtt,
             no_direct_link: member.no_direct_link,
             is_verified: member.state == MemberState::Verified,
+            other_version: member.other_version,
         }
     }
 
     /// Together with what another network says of the same machine.
     fn and(self, other: Self) -> Self {
+        let other_version = match (self.other_version, other.other_version) {
+            (Some(OtherVersion::Newer), _) | (_, Some(OtherVersion::Newer)) => {
+                Some(OtherVersion::Newer)
+            }
+            (Some(OtherVersion::Older), _) | (_, Some(OtherVersion::Older)) => {
+                Some(OtherVersion::Older)
+            }
+            (None, None) => None,
+        };
         Self {
             link: self.link.max(other.link),
             rtt: self.rtt.into_iter().chain(other.rtt).min(),
             no_direct_link: self.no_direct_link || other.no_direct_link,
             is_verified: self.is_verified || other.is_verified,
+            other_version,
         }
     }
 
@@ -235,7 +452,7 @@ impl Known {
         Self {
             networks: HashSet::new(),
             name: None,
-            is_marked: false,
+            said_nothing: false,
             connection: NO_CONNECTION,
             quiet_since: None,
             heard: None,
@@ -248,18 +465,6 @@ impl Known {
         self.quiet_since = is_reachable.then_some(self.quiet_since.unwrap_or(now));
         if !connection.is_verified {
             self.heard = None;
-        }
-    }
-
-    fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or(UNNAMED)
-    }
-
-    fn shown_name(&self, peer: &PeerId) -> MachineName {
-        if self.is_marked {
-            marked(self.name(), peer)
-        } else {
-            MachineName { name: self.name().into(), mark: None }
         }
     }
 
@@ -290,35 +495,13 @@ impl Known {
             (Link::None, _) => MachineState::Offline,
         }
     }
+}
 
-    fn shown(&self, peer: PeerId, order: &[NetworkId], now: Instant) -> Machine {
-        let status = self.telling(now);
-        let sharing = status.filter(|status| status.sharing);
-        let models = sharing.map_or(&[][..], |status| &status.models);
-        let shown_model = |model: &PeerModel| {
-            fit(&model.name, wire::MAX_MODEL_NAME).unwrap_or_else(|| UNNAMED.into())
-        };
-        let MachineName { name, mark } = self.shown_name(&peer);
-        Machine {
-            peer,
-            name,
-            mark,
-            networks: order.iter().filter(|id| self.networks.contains(id)).copied().collect(),
-            state: self.state(now),
-            models: models.iter().map(shown_model).collect(),
-            running: status.map_or(0, |status| status.running),
-            waiting: status.map_or(0, |status| status.waiting),
-            tokens_per_sec: average_speed(models),
-            link: match self.connection.link {
-                Link::None => LinkShown::Nothing,
-                Link::Relayed => LinkShown::Relayed,
-                Link::Direct { lan, .. } => {
-                    let millis = self.connection.rtt.map(|rtt| rtt.as_millis());
-                    let rtt_ms = millis.map(|ms| u32::try_from(ms).unwrap_or(u32::MAX));
-                    LinkShown::Direct { lan, rtt_ms }
-                }
-            },
-        }
+/// The state of a machine whose app speaks another version of the protocols.
+fn version_state(version: OtherVersion) -> MachineState {
+    match version {
+        OtherVersion::Older => MachineState::OlderVersion,
+        OtherVersion::Newer => MachineState::NewerVersion,
     }
 }
 
@@ -350,6 +533,28 @@ fn marked(name: &str, peer: &PeerId) -> MachineName {
     let id = peer.to_base58(); // letters and digits only
     let mark = format!(" {MARK_DOT} {}", &id[id.len().saturating_sub(MARK_LENGTH)..]);
     MachineName { name: format!("{name}{mark}"), mark: Some(mark) }
+}
+
+/// `base` as it is shown, with the end of the id behind it if it is marked.
+fn named(base: &str, is_marked: bool, peer: &PeerId) -> MachineName {
+    if is_marked {
+        marked(base, peer)
+    } else {
+        MachineName { name: base.into(), mark: None }
+    }
+}
+
+/// How a machine's connection is shown.
+fn link_of(connection: Connection) -> LinkShown {
+    match connection.link {
+        Link::None => LinkShown::Nothing,
+        Link::Relayed => LinkShown::Relayed,
+        Link::Direct { lan, .. } => {
+            let millis = connection.rtt.map(|rtt| rtt.as_millis());
+            let rtt_ms = millis.map(|ms| u32::try_from(ms).unwrap_or(u32::MAX));
+            LinkShown::Direct { lan, rtt_ms }
+        }
+    }
 }
 
 /// `name` as it is put in order: by what can be seen of it, in one letter case and without the space
@@ -407,16 +612,6 @@ fn is_stroke(c: char) -> bool {
     )
 }
 
-/// A name that another machine has sent, as it can be shown: at most `limit` characters, and those
-/// that break a line or turn the text around them replaced. `None` if there is nothing else in it.
-fn fit(name: &str, limit: usize) -> Option<String> {
-    let name = || name.trim().chars().take(limit);
-    if is_blank(name()) {
-        return None;
-    }
-    Some(made_fit(name()).trim_end().into())
-}
-
 #[cfg(test)]
 mod tests {
     use mesh_net::{Family, InviteCode, MemberState, Transport};
@@ -442,6 +637,7 @@ mod tests {
                 rtt: None,
                 failed_punches: 0,
                 no_direct_link: false,
+                other_version: None,
                 since: Duration::ZERO,
             };
             let network =

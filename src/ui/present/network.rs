@@ -22,6 +22,10 @@ const MOST_SHOWN: u32 = 999;
 const TOOLTIP_NAMES: usize = 12;
 const TOOLTIP_NAME_LENGTH: usize = 60;
 const NO_DIRECT_LINK: &str = "Your routers don't let these two machines connect.";
+const OLDER_VERSION: &str =
+    "This friend's app is too old to connect with yours. Ask them to update it.";
+const NEWER_VERSION: &str =
+    "This friend's app is too new to connect with yours. Update your app.";
 
 /// What whoever gives or takes a code should know, on both sides of it.
 pub const WHO_CAN: &str = "Anyone with this code can use the models of every machine in this \
@@ -261,7 +265,12 @@ fn row(machine: &Machine) -> Row {
         model_tooltip,
         state: word(state).into(),
         state_tone: tone(state),
-        state_tooltip: (state == MachineState::NoDirectLink).then_some(NO_DIRECT_LINK),
+        state_tooltip: match state {
+            MachineState::NoDirectLink => Some(NO_DIRECT_LINK),
+            MachineState::OlderVersion => Some(OLDER_VERSION),
+            MachineState::NewerVersion => Some(NEWER_VERSION),
+            _ => None,
+        },
         queue,
         speed,
         link: link(machine.link),
@@ -301,6 +310,8 @@ fn word(state: MachineState) -> &'static str {
         MachineState::NoDirectLink => "No direct link",
         MachineState::NotResponding => "Not responding",
         MachineState::Offline => "Offline",
+        MachineState::OlderVersion => "Older version",
+        MachineState::NewerVersion => "Newer version",
     }
 }
 
@@ -310,9 +321,11 @@ fn dot(state: MachineState) -> StatusKind {
         MachineState::Ready | MachineState::Answering => StatusKind::Ok,
         MachineState::Connecting => StatusKind::Busy,
         MachineState::NoModel | MachineState::NotSharing => StatusKind::Offline,
-        MachineState::NoDirectLink | MachineState::NotResponding | MachineState::Offline => {
-            StatusKind::Away
-        }
+        MachineState::NoDirectLink
+        | MachineState::NotResponding
+        | MachineState::Offline
+        | MachineState::OlderVersion
+        | MachineState::NewerVersion => StatusKind::Away,
     }
 }
 
@@ -622,16 +635,33 @@ mod tests {
             (NoDirectLink, "No direct link", StatusKind::Away, false),
             (NotResponding, "Not responding", StatusKind::Away, false),
             (Offline, "Offline", StatusKind::Away, false),
+            (OlderVersion, "Older version", StatusKind::Away, false),
+            (NewerVersion, "Newer version", StatusKind::Away, false),
         ] {
             let s = friends(id, vec![], vec![machine(id, 1, "Anna", state)]);
             let row = other(&s);
             assert_eq!((row.state.as_str(), row.dot), (word, dot));
-            let tooltip = (state == NoDirectLink)
-                .then_some("Your routers don't let these two machines connect.");
+            let tooltip = match state {
+                NoDirectLink => Some("Your routers don't let these two machines connect."),
+                OlderVersion => {
+                    Some("This friend's app is too old to connect with yours. Ask them to update it.")
+                }
+                NewerVersion => {
+                    Some("This friend's app is too new to connect with yours. Update your app.")
+                }
+                _ => None,
+            };
             assert_eq!(row.state_tooltip, tooltip, "{state:?}");
+            let tone = if matches!(dot, StatusKind::Offline | StatusKind::Away) {
+                Tone::Muted
+            } else {
+                Tone::Normal
+            };
+            assert_eq!(row.state_tone, tone, "{state:?}");
             assert_eq!(tiles(&s)[0], if online { "2" } else { "1" }, "{state:?}");
-            // Only the first two can answer.
+            // Only the first two can answer or are online.
             let has_figures = matches!(state, Ready | Answering);
+            assert_eq!(row.dot == StatusKind::Away, !online, "{state:?}");
             assert_eq!(row.queue, if has_figures { "0" } else { "—" }, "{state:?}");
         }
     }

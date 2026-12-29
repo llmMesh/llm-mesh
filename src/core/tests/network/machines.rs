@@ -2,7 +2,12 @@
 
 use std::collections::HashSet;
 
+use mesh_net::OtherVersion;
+use serde_json::json;
+
 use super::*;
+use crate::network::names_file::NamesFile;
+use crate::private_file::{Contents, Loaded};
 
 #[test]
 fn each_state_of_a_machine_comes_from_what_is_known_of_it() {
@@ -513,4 +518,356 @@ fn a_status_that_repeats_what_is_known_publishes_nothing() {
     let seen: Vec<_> = std::iter::from_fn(|| rig.updates.try_recv().ok()).collect();
     assert_eq!(seen.len(), 2, "more than the two that waiting itself makes");
     assert_eq!((&seen[1].network, &seen[1].activity), (&before.network, &before.activity));
+}
+
+const NAMES: &str = "friend-names.json";
+
+fn names_in(networks: &[&Saved], entries: &[(u8, &str)]) -> serde_json::Value {
+    let networks: Vec<String> = networks.iter().map(|network| id(network).to_string()).collect();
+    let mut friends = serde_json::Map::new();
+    for (number, name) in entries {
+        let entry = json!({ "name": name, "networks": networks });
+        friends.insert(peer(*number).to_base58(), entry);
+    }
+    json!({ "version": 1, "friends": friends })
+}
+
+fn names_with(network: &Saved, entries: &[(u8, &str)]) -> serde_json::Value {
+    names_in(&[network], entries)
+}
+
+fn names_path(rig: &Rig) -> std::path::PathBuf {
+    rig.temp.path().join(NAMES)
+}
+
+fn names_file(rig: &Rig) -> NamesFile {
+    match NamesFile::load_from(&names_path(rig)) {
+        Loaded::Read(file) => file,
+        other => panic!("no names file: {other:?}"),
+    }
+}
+
+fn rig_in_with_names(networks: &[&Saved], names: &serde_json::Value) -> Rig {
+    let rig = rig(|deps, temp| {
+        write(&deps.networks_path, networks);
+        std::fs::write(temp.join(NAMES), names.to_string()).unwrap();
+    });
+    rig.start();
+    rig
+}
+
+fn versioned(number: u8, version: OtherVersion) -> MemberStatus {
+    MemberStatus {
+        other_version: Some(version),
+        ..member(number, MemberState::Connecting, DIRECT)
+    }
+}
+
+#[test]
+fn a_friend_of_another_version_is_named_from_an_earlier_run() {
+    let (a, b) = (network("A"), network("B"));
+    let names = names_with(&a, &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a, &b], &names);
+    rig.list(vec![
+        listing(&a, &[versioned(1, OtherVersion::Newer)]),
+        listing(&b, &[]),
+    ]);
+    let machine = rig.machine();
+    assert_eq!(machine.name, "Anna");
+    assert_eq!(machine.mark, None);
+    assert_eq!(machine.state, MachineState::NewerVersion);
+    assert!(machine.models.is_empty(), "one of another version offers no models");
+    assert!(rig.members.get().is_empty(), "one of another version is not asked");
+}
+
+#[test]
+fn an_older_friend_is_older_version() {
+    let a = network("A");
+    let rig = rig_in(&[&a]);
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Older)])]);
+    assert_eq!(rig.machine().state, MachineState::OlderVersion);
+}
+
+#[test]
+fn a_friend_of_another_version_without_a_name_is_unnamed_and_marked() {
+    let a = network("A");
+    let rig = rig_in(&[&a]);
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+    let end = mark(1);
+    let machine = rig.machine();
+    assert_eq!(machine.name, format!("Unnamed{end}"));
+    assert_eq!(machine.mark, Some(end));
+    assert_eq!(machine.state, MachineState::NewerVersion);
+}
+
+#[test]
+fn a_friend_merely_away_after_a_restart_is_not_listed() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    let away = [lost(1), member(2, MemberState::Connecting, DIRECT)];
+    rig.list(vec![listing(&a, &away)]);
+    assert_eq!(rig.shown(), []);
+    assert!(rig.members.get().is_empty());
+    let saved = &names_file(&rig).friends[&peer(1)];
+    assert_eq!(saved.name, "Anna");
+    assert_eq!(saved.networks.iter().copied().collect::<Vec<_>>(), [id(&a)]);
+}
+
+#[test]
+fn a_friend_of_another_version_gets_its_own_state_back_once_it_proves_itself() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+    assert_eq!(rig.machine().state, MachineState::NewerVersion);
+    assert!(rig.members.get().is_empty());
+
+    // It proves itself before it has introduced itself again: its version still comes first.
+    let newer_verified = MemberStatus { other_version: Some(OtherVersion::Newer), ..verified(1) };
+    rig.list(vec![listing(&a, &[newer_verified])]);
+    let machine = rig.machine();
+    assert_eq!(machine.name, "Anna");
+    assert_eq!((machine.state, machine.models.len()), (MachineState::NewerVersion, 0));
+    assert!(rig.members.get().is_empty());
+
+    // Now it speaks the versions of this app again, and says what it is.
+    rig.list(vec![listing(&a, &[verified(1)])]);
+    assert_eq!(rig.machine().state, MachineState::Connecting);
+    rig.hear(1, says("Anna"));
+    assert_eq!(rig.machine().state, MachineState::Ready);
+    assert_eq!(rig.members.get().len(), 1);
+}
+
+#[test]
+fn leaving_the_network_empties_the_names_file() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+    rig.send(Command::LeaveNetwork { id: id(&a) });
+    let _ = rig.view();
+    assert!(names_file(&rig).friends.is_empty());
+}
+
+#[test]
+fn a_broken_names_file_is_set_aside_without_a_notice() {
+    let a = network("A");
+    let rig = rig(|deps, temp| {
+        write(&deps.networks_path, &[&a]);
+        std::fs::write(temp.join(NAMES), "{ not json").unwrap();
+    });
+    rig.start();
+    assert_eq!(rig.notices(), []);
+    let set_aside = rig.temp.path().join("friend-names.json.bad");
+    assert_eq!(std::fs::read_to_string(&set_aside).unwrap(), "{ not json");
+    assert!(!names_path(&rig).exists());
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+    assert_eq!(rig.names(), [format!("Unnamed{}", mark(1))]);
+}
+
+#[test]
+fn two_friends_of_one_name_are_both_marked_and_the_mark_stays() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna"), (2, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    let both = [versioned(1, OtherVersion::Newer), versioned(2, OtherVersion::Newer)];
+    rig.list(vec![listing(&a, &both)]);
+    let shown: HashSet<_> = rig.names().into_iter().collect();
+    let expected: HashSet<_> =
+        [1, 2].into_iter().map(|number| format!("Anna{}", mark(number))).collect();
+    assert_eq!(shown, expected);
+
+    // One leaves. The other keeps its mark.
+    rig.list(vec![listing(&a, &[versioned(2, OtherVersion::Newer)])]);
+    let marked = format!("Anna{}", mark(2));
+    assert_eq!(rig.shown(), [(marked.clone(), MachineState::NewerVersion)]);
+    // It proves itself and says the very name that was shown. The mark stays.
+    rig.list(vec![listing(&a, &[verified(2)])]);
+    assert_eq!(rig.shown(), [(marked.clone(), MachineState::Connecting)]);
+    rig.hear(2, says("Anna"));
+    assert_eq!(rig.shown(), [(marked, MachineState::Ready)]);
+}
+
+#[test]
+fn a_name_in_the_file_of_a_machine_not_shown_marks_nobody() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna"), (2, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+    assert_eq!(rig.shown(), [("Anna".into(), MachineState::NewerVersion)]);
+}
+
+#[test]
+fn a_friend_of_another_version_is_gone_without_its_version_or_node() {
+    let a = network("A");
+    for end in [NodeNews::Stopped, NodeNews::Failed(NodeProblem::Ended)] {
+        let rig = rig_in(&[&a]);
+        rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+        assert_eq!(rig.shown().len(), 1);
+        // It says nothing of its version now, and has not proved itself.
+        rig.list(vec![listing(&a, &[member(1, MemberState::Connecting, DIRECT)])]);
+        assert_eq!(rig.shown(), []);
+        rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+        assert_eq!(rig.shown().len(), 1);
+        // The node ends.
+        (rig.news)(end);
+        assert_eq!(rig.shown(), []);
+    }
+}
+
+#[test]
+fn a_friend_that_leaves_or_is_rejected_takes_the_row_and_the_name() {
+    let a = network("A");
+    for rejected in [false, true] {
+        let names = names_with(&a, &[(1, "Anna")]);
+        let rig = rig_in_with_names(&[&a], &names);
+        rig.list(vec![listing(&a, &[versioned(1, OtherVersion::Newer)])]);
+        assert_eq!(rig.shown().len(), 1);
+        if rejected {
+            let no = member(1, MemberState::Rejected(Rejection::NotMember), DIRECT);
+            rig.list(vec![listing(&a, &[no])]);
+        } else {
+            rig.list(vec![listing(&a, &[])]);
+        }
+        assert_eq!(rig.shown(), []);
+        assert!(!names_file(&rig).friends.contains_key(&peer(1)), "{rejected}");
+    }
+}
+
+#[test]
+fn a_friend_in_two_networks_keeps_the_other_and_after_a_restart() {
+    let (a, b) = (network("A"), network("B"));
+    let names = names_in(&[&a, &b], &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a, &b], &names);
+    rig.list(vec![
+        listing(&a, &[versioned(1, OtherVersion::Newer)]),
+        listing(&b, &[versioned(1, OtherVersion::Newer)]),
+    ]);
+    // It is gone from one network only.
+    rig.list(vec![
+        listing(&a, &[]),
+        listing(&b, &[versioned(1, OtherVersion::Newer)]),
+    ]);
+    let _ = rig.view();
+    let file = names_file(&rig);
+    assert_eq!(
+        file.friends[&peer(1)].networks.iter().copied().collect::<Vec<_>>(),
+        [id(&b)]
+    );
+
+    // After a restart it says its name in one network: both are kept.
+    let names = names_in(&[&a, &b], &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a, &b], &names);
+    rig.list(vec![listing(&a, &[verified(1)]), listing(&b, &[])]);
+    rig.hear(1, says("Bea"));
+    let _ = rig.view();
+    let file = names_file(&rig);
+    assert_eq!(file.friends[&peer(1)].name, "Bea");
+    assert_eq!(
+        file.friends[&peer(1)].networks,
+        std::collections::BTreeSet::from([id(&a), id(&b)])
+    );
+}
+
+#[test]
+fn a_friend_that_says_nothing_keeps_its_entry_and_is_shown_unnamed() {
+    let a = network("A");
+    let names = names_with(&a, &[(1, "Anna")]);
+    let rig = rig_in_with_names(&[&a], &names);
+    rig.list(vec![listing(&a, &[verified(1)])]);
+    rig.hear(1, says("Anna"));
+    assert_eq!(rig.machine().name, "Anna");
+
+    rig.hear(1, says(""));
+    assert_eq!(rig.machine().name, "Unnamed");
+    let file = names_file(&rig);
+    assert_eq!(file.friends[&peer(1)].name, "Anna");
+
+    rig.hear(1, says("Bea"));
+    let _ = rig.view();
+    assert_eq!(rig.machine().name, "Bea");
+    assert_eq!(names_file(&rig).friends[&peer(1)].name, "Bea");
+}
+
+#[test]
+fn names_that_change_every_second_are_written_once() {
+    let a = network("A");
+    let rig = rig_in(&[&a]);
+    rig.list(vec![listing(&a, &[verified(1)])]);
+    rig.hear(1, says("Anna"));
+    let _ = rig.view();
+    assert_eq!(names_file(&rig).friends[&peer(1)].name, "Anna");
+    for name in ["", "Bea", "", "Cleo", "", "Dan"] {
+        rig.hear(1, says(name));
+        let _ = rig.view();
+        assert_eq!(
+            names_file(&rig).friends[&peer(1)].name,
+            "Anna",
+            "a second write within a minute for {name:?}"
+        );
+    }
+}
+
+#[test]
+fn a_copy_that_retries_after_another_changed_the_names_keeps_both() {
+    let a = network("A");
+    let rig = rig_in(&[&a]);
+    (rig.news)(NodeNews::Failed(NodeProblem::InUse));
+    let theirs = names_with(&a, &[(2, "Theirs")]);
+    std::fs::write(names_path(&rig), theirs.to_string()).unwrap();
+    rig.send(Command::RetryNetwork);
+    let _ = rig.view();
+    assert_eq!(names_file(&rig).friends[&peer(2)].name, "Theirs", "not written before Started");
+
+    rig.start();
+    let (one, two) = (verified(1), versioned(2, OtherVersion::Newer));
+    rig.list(vec![listing(&a, &[one, two])]);
+    let view = rig.view();
+    let shown = view.machines.iter().find(|machine| machine.peer == peer(2)).unwrap();
+    assert_eq!(shown.name, "Theirs");
+    assert_eq!(shown.state, MachineState::NewerVersion);
+
+    rig.hear(1, says("Ours"));
+    let _ = rig.view();
+    let file = names_file(&rig);
+    assert_eq!(file.friends[&peer(2)].name, "Theirs");
+    assert_eq!(file.friends[&peer(1)].name, "Ours");
+}
+
+#[test]
+fn nothing_is_written_before_started_or_while_in_use() {
+    let (a, b) = (network("A"), network("B"));
+    let names = names_in(&[&a, &b], &[(1, "Anna")]);
+    let rig = rig(|deps, temp| {
+        write(&deps.networks_path, &[&a]);
+        std::fs::write(temp.join(NAMES), names.to_string()).unwrap();
+    });
+    let _ = rig.view();
+    assert_eq!(names_file(&rig).friends[&peer(1)].networks.len(), 2, "before Started");
+    (rig.news)(NodeNews::Failed(NodeProblem::InUse));
+    let _ = rig.view();
+    assert_eq!(names_file(&rig).friends[&peer(1)].networks.len(), 2, "while InUse");
+    rig.start();
+    let _ = rig.view();
+    let file = names_file(&rig);
+    assert_eq!(
+        file.friends[&peer(1)].networks.iter().copied().collect::<Vec<_>>(),
+        [id(&a)],
+        "once Started, only the joined network is kept"
+    );
+}
+
+#[test]
+fn the_names_file_holds_no_code() {
+    let a = network("A");
+    let code = a.code.to_string();
+    let rig = rig_in(&[&a]);
+    rig.list(vec![listing(&a, &[verified(1)])]);
+    rig.hear(1, says("Anna"));
+    let _ = rig.view();
+    let text = std::fs::read_to_string(names_path(&rig)).unwrap();
+    assert!(text.contains("Anna"));
+    assert!(!text.contains(&code), "the code is not in the file");
+    assert!(!text.contains(&code.replace('-', "")), "the code is not in the file");
 }

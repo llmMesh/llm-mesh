@@ -146,6 +146,9 @@ pub struct TestSwitches {
     /// How long a connection stays that serves nothing, if not as long as usual.
     #[cfg(test)]
     pub(crate) idle: Option<Duration>,
+    /// How often every connection is pinged, if not as often as usual.
+    #[cfg(test)]
+    pub(crate) pings_every: Option<Duration>,
 }
 
 impl TestSwitches {
@@ -1096,6 +1099,7 @@ impl<'a> Node<'a> {
                 peer_id,
                 info,
             }) => {
+                self.networks.introduced(peer_id, &info.protocols);
                 if info.protocols.contains(&relay::HOP_PROTOCOL_NAME)
                     && let Some((_, reached)) = self.open.get(&connection_id)
                     && reached.is_dialer()

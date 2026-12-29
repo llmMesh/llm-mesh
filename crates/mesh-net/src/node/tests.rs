@@ -18,16 +18,22 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use libp2p::identity::Keypair;
 use libp2p::multiaddr::Protocol;
 use libp2p::{Multiaddr, PeerId};
 
 use super::discovery::{AnnounceKeys, Key};
 use super::*;
+use crate::keys::{Says, hello};
+use crate::node::member::{Answer, Request, wire};
 use crate::seal::Minutes;
+use crate::testnet::stranger::{Manners, Say, Stranger};
 use crate::testnet::{next_before, wait_until};
-use crate::{InviteCode, Link, MemberState, Phase, PortMapping, Reachable, StepKind, Way};
+use crate::{
+    InviteCode, Link, MemberState, OtherVersion, Phase, PortMapping, Reachable, StepKind, Way,
+};
 
 /// Discovery without a network to join.
 #[derive(Debug)]
@@ -42,6 +48,8 @@ pub(super) enum Raw {
     Tell(PeerId, Multiaddr),
     /// How many connections to the peer the swarm holds.
     ConnectionsTo(PeerId, Sender<usize>),
+    /// What the networks know of the version a peer speaks.
+    OtherVersion(PeerId, Sender<Option<OtherVersion>>),
     /// How many connections were opened since the start.
     Opened(Sender<u64>),
     /// As if a lookup had just found this.
@@ -137,6 +145,9 @@ impl Node<'_> {
                 // Counted by the first behaviour, which hears of every one.
                 let open = self.swarm.behaviour().gate.connections_to(&peer);
                 let _ = asker.send(open);
+            }
+            Raw::OtherVersion(peer, asker) => {
+                let _ = asker.send(self.networks.other_version(&peer));
             }
             Raw::Opened(asker) => {
                 let _ = asker.send(self.opened);
@@ -250,6 +261,14 @@ impl Handle {
             .commands
             .send(Command::Raw(Raw::ConnectionsTo(peer, asker)));
         open.recv_timeout(secs(5)).expect("the node runs")
+    }
+
+    fn other_version(&self, peer: PeerId) -> Option<OtherVersion> {
+        let (asker, version) = channel();
+        let _ = self
+            .commands
+            .send(Command::Raw(Raw::OtherVersion(peer, asker)));
+        version.recv_timeout(secs(5)).expect("the node runs")
     }
 
     fn opened(&self) -> u64 {
@@ -771,11 +790,12 @@ fn default_options() {
         no_tcp,
         dialler_is_late,
         idle,
+        pings_every,
     } = options.test;
     assert!(!(allow_loopback || ipv4_only || relay_first || no_lan));
     assert!(!(relays_on_loopback || lan_on_loopback || no_quic || no_tcp));
     assert!(!dialler_is_late);
-    assert_eq!((proves_after, idle), (Duration::ZERO, None));
+    assert_eq!((proves_after, idle, pings_every), (Duration::ZERO, None, None));
     let Shares { address, relay } = options.shares;
     assert_eq!((address.being_made, address.open), (8, 16));
     assert_eq!((relay.being_made, relay.open), (24, 48));
@@ -823,6 +843,139 @@ fn the_public_bootstrap_peers_are_named() {
 fn a_handle_can_be_shared_between_threads() {
     fn shared<T: Send + Sync>() {}
     shared::<Handle>();
+}
+
+fn member_of<'a>(
+    status: &'a Status,
+    id: NetworkId,
+    peer: PeerId,
+) -> Option<&'a crate::MemberStatus> {
+    let network = status.networks.iter().find(|network| network.id == id)?;
+    network.members.iter().find(|member| member.peer_id == peer)
+}
+
+/// Waits until the networks have `expected` of the version of `peer`.
+#[track_caller]
+fn wait_other_version(node: &Handle, peer: PeerId, expected: Option<OtherVersion>) {
+    let deadline = Instant::now() + secs(20);
+    loop {
+        let version = node.other_version(peer);
+        if version == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the version of {peer} is {version:?}, not {expected:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_remembered_friend_of_another_version_stays_newer_until_it_returns_with_ours() {
+    let net = TestNet::start(3);
+    let code = InviteCode::generate();
+    let id = code.network_id();
+    let keypair = Keypair::generate_ed25519();
+    let peer = keypair.public().to_peer_id();
+    let node = node(net.bootstrap());
+    let me = node.status().node.peer_id;
+    let friend = Friend::new(peer, SystemTime::now(), Vec::new(), None);
+    node.join(code.clone(), vec![friend]);
+    wait_until(&node, secs(5), "joined", |status| {
+        status.networks.iter().any(|network| network.id == id)
+    });
+    let newer = Stranger::start_as(
+        keypair.clone(),
+        Vec::new(),
+        &InviteCode::generate().keys(),
+        Manners {
+            member: 4,
+            ..Manners::default()
+        },
+    );
+    newer.dial(tcp_addr(&node));
+    wait_until(&node, secs(30), "the friend is newer", |status| {
+        member_of(status, id, peer)
+            .is_some_and(|member| member.other_version == Some(OtherVersion::Newer))
+    });
+    drop(newer);
+    wait_until(
+        &node,
+        secs(30),
+        "still newer without a connection",
+        |status| {
+            member_of(status, id, peer).is_some_and(|member| {
+                member.other_version == Some(OtherVersion::Newer) && member.link == Link::None
+            })
+        },
+    );
+
+    let ours = Stranger::start_as(
+        keypair,
+        net.bootstrap(),
+        &code.keys(),
+        Manners {
+            member: 3,
+            proves: Some(streams::proves(&code, Duration::ZERO)),
+            ..Manners::default()
+        },
+    );
+    ours.dial(tcp_addr(&node));
+    wait_until(&node, secs(30), "verified with our version", |status| {
+        member_of(status, id, peer).is_some_and(|member| {
+            member.state == MemberState::Verified && member.other_version.is_none()
+        })
+    });
+
+    let nonce = [0x5a; 32];
+    let hello = hello(
+        &code.keys().hello,
+        Says::Left,
+        &peer.to_bytes(),
+        &me.to_bytes(),
+        &nonce,
+    );
+    let request = wire::of_request(Request::Left { hello, nonce });
+    let answer = ours.ask(me, Say::Bytes(request)).expect("an answer");
+    assert_eq!(wire::to_answer(&answer[..]).unwrap(), Answer::Noted);
+    wait_until(&node, secs(20), "the friend that left is gone", |status| {
+        member_of(status, id, peer).is_none()
+    });
+}
+
+#[test]
+fn a_stranger_of_another_version_is_in_no_status_and_is_gone_when_it_leaves() {
+    let net = TestNet::start(3);
+    let code = InviteCode::generate();
+    let id = code.network_id();
+    let node = node(net.bootstrap());
+    node.join(code.clone(), Vec::new());
+    wait_until(&node, secs(5), "joined", |status| {
+        status.networks.iter().any(|network| network.id == id)
+    });
+    let keypair = Keypair::generate_ed25519();
+    let peer = keypair.public().to_peer_id();
+    let stranger = Stranger::start_as(
+        keypair,
+        Vec::new(),
+        &InviteCode::generate().keys(),
+        Manners {
+            member: 4,
+            ..Manners::default()
+        },
+    );
+    stranger.dial(tcp_addr(&node));
+    wait_other_version(&node, peer, Some(OtherVersion::Newer));
+    let status = node.status();
+    for network in &status.networks {
+        assert!(
+            network.members.iter().all(|member| member.peer_id != peer),
+            "{status:#?}"
+        );
+    }
+    drop(stranger);
+    wait_other_version(&node, peer, None);
 }
 
 /// What a lookup that has just ended or goes on says of `peer`.

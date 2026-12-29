@@ -1,11 +1,13 @@
-"""Writes the licenses of everything that is built into the Windows program: python tools/licenses.py <file>"""
+"""Writes the licenses of everything that is built into the program: python tools/licenses.py <file> [target]"""
 import json
 import pathlib
 import subprocess
 import sys
 
-TARGET = "x86_64-pc-windows-msvc"
+TARGET = sys.argv[2] if len(sys.argv) > 2 else "x86_64-pc-windows-msvc"
 NAMES = ("license", "licence", "copying", "notice", "copyright", "unlicense")
+# freetype-sys builds its own FreeType; its license text is under freetype2/.
+EXTRA = {"freetype-sys": ("freetype2/docs/FTL.TXT", "FreeType (FTL), inside freetype-sys {version}. This software is based in part on the work of the FreeType Team")}
 
 meta = json.loads(
     subprocess.run(
@@ -38,6 +40,13 @@ for package in sorted(meta["packages"], key=lambda p: p["name"]):
     for file in files:
         text = file.read_text(encoding="utf-8", errors="replace").strip()
         texts.setdefault(text, []).append(title)
+    if package["name"] in EXTRA:
+        extra, extra_title = EXTRA[package["name"]]
+        extra = folder / extra
+        if not extra.is_file():
+            sys.exit(f"missing license text: {extra}")
+        text = extra.read_text(encoding="utf-8", errors="replace").strip()
+        texts.setdefault(text, []).append(extra_title.format(version=package["version"]))
 
 line = "\n\n" + "=" * 78 + "\n"
 parts = ["LLM Mesh\n\n" + own]

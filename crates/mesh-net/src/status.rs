@@ -116,6 +116,13 @@ pub struct Lookup {
     pub ignored: usize,
 }
 
+/// Whether a friend's app speaks an older or a newer version of our protocols than this one does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherVersion {
+    Older,
+    Newer,
+}
+
 /// A peer found under a network's key, whether or not it proved to be a member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberStatus {
@@ -130,6 +137,9 @@ pub struct MemberStatus {
     /// The hole punch failed the last time the two met. Until there is a direct connection, or a dial
     /// reaches nobody: from then on nothing is known of it.
     pub no_direct_link: bool,
+    /// The friend's app speaks another version of our protocols, as its introduction said. `None` if
+    /// it fits or nothing of its version is known.
+    pub other_version: Option<OtherVersion>,
     /// When `state` became what it is.
     pub since: Duration,
 }
@@ -293,6 +303,7 @@ mod tests {
             rtt: (link != Link::None).then_some(then),
             failed_punches: 2,
             no_direct_link: false,
+            other_version: None,
             since,
         };
         let mut status = Status::starting(PeerId::random(), PortMapping::Off);

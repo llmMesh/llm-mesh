@@ -626,7 +626,8 @@ fn an_old_settings_file_loads_and_what_it_says_of_the_old_engine_goes() {
     let settings: serde_json::Value = serde_json::from_str(&written()).unwrap();
     let engine = serde_json::json!({ "address": "127.0.0.1:8080", "name": "Engine on port 8080" });
     let expected = serde_json::json!({ "display_name": "Ada", "port": 5000, "sharing": false,
-        "port_mapping": false, "overflow": true, "engines": [engine] });
+        "port_mapping": false, "overflow": true, "look_for_updates": true,
+        "failed_update": null, "engines": [engine] });
     assert_eq!(settings, expected);
 }
 

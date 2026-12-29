@@ -3,6 +3,7 @@ mod times;
 mod ways;
 
 use futures::FutureExt;
+use libp2p::StreamProtocol;
 
 use super::Todo::{Close, Dial};
 use super::*;
@@ -12,7 +13,7 @@ use crate::node::relays::Relays;
 use crate::node::streams::{Need, OpenError};
 use crate::node::swarm::IDLE;
 use crate::node::{is_relay, member};
-use crate::{Family, InviteCode, MemberState, Rejection, Transport};
+use crate::{Family, InviteCode, MemberState, OtherVersion, Rejection, Transport};
 
 const RELAY: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
 const QUIC: Link = direct(Transport::Quic);
@@ -2004,4 +2005,63 @@ fn a_lookup_asked_for_during_one_comes_right_after_it_and_once() {
     done(&mut bench, &code);
     done(&mut bench, &other);
     assert!(!bench.networks.is_lookup_due(bench.now));
+}
+
+#[test]
+fn an_announced_friend_of_another_version_is_listed_as_newer() {
+    let mut bench = Bench::new();
+    let code = bench.join();
+    let peer = PeerId::random();
+    bench.found(&code, peer, &[public(0)]);
+    bench.todo();
+    bench
+        .networks
+        .introduced(peer, &[StreamProtocol::new("/mesh-net/member/4")]);
+    let status = bench.networks.status();
+    let member = status[0]
+        .members
+        .iter()
+        .find(|member| member.peer_id == peer)
+        .expect("found through the lookup");
+    assert_eq!(member.state, MemberState::Connecting);
+    assert_eq!(member.other_version, Some(OtherVersion::Newer));
+}
+
+#[test]
+fn a_member_that_leaves_while_connected_keeps_its_version_until_the_connection_ends() {
+    let mut bench = Bench::new();
+    let code = bench.join();
+    let (peer, connection) = bench.verified(&code);
+    bench
+        .networks
+        .introduced(peer, &[StreamProtocol::new("/mesh-net/member/4")]);
+    assert_eq!(
+        bench.networks.other_version(&peer),
+        Some(OtherVersion::Newer)
+    );
+    bench.left(&code, peer);
+    assert_eq!(
+        bench.networks.other_version(&peer),
+        Some(OtherVersion::Newer)
+    );
+    bench.networks.disconnected(connection, bench.now);
+    assert_eq!(bench.networks.other_version(&peer), None);
+}
+
+#[test]
+fn a_peer_that_is_neither_listed_nor_connected_is_forgotten() {
+    let mut bench = Bench::new();
+    let code = bench.join();
+    let peer = PeerId::random();
+    let connection = bench.connect(peer, QUIC);
+    bench
+        .networks
+        .introduced(peer, &[StreamProtocol::new("/mesh-net/member/4")]);
+    assert_eq!(
+        bench.networks.other_version(&peer),
+        Some(OtherVersion::Newer)
+    );
+    assert_eq!(bench.state(&code, peer), None);
+    bench.networks.disconnected(connection, bench.now);
+    assert_eq!(bench.networks.other_version(&peer), None);
 }

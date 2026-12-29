@@ -29,11 +29,16 @@ use crate::config::{Config, SavedEngine};
 use crate::core::state::*;
 use crate::core::{CoreHandle, Inbox};
 use crate::file_lock::FileLock;
-use crate::machine::{self, Outside};
+use crate::machine::{self, Outside, StartUpdate};
 use crate::network::friends::tests as friends;
 use crate::network::invitation::split;
 use crate::network::life::NodeProblem;
 use crate::proxy::Limits;
+use crate::update::replace::Place;
+use crate::update::release::Release;
+use crate::update::{
+    FetchId, UpdateControl, UpdateNews, UpdateProblem, UpdateSink, Version,
+};
 use crate::proxy::tests::{
     Answer, Client, DONE, LAST, MODEL, Piped, ROLE, StandIn, WHOLE, WORD, fingerprint, local,
     post, post_to, request, runtime,
@@ -100,6 +105,24 @@ impl Machine {
         Self::in_folder(tempdir().unwrap().into(), &NET, name, model, engine, engine_ports)
     }
 
+    /// The same, with the update thread that `start_update` starts.
+    fn with_update(
+        name: &'static str,
+        model: Option<&str>,
+        engine: StandIn,
+        start_update: StartUpdate,
+    ) -> Self {
+        Self::in_folder_with(
+            tempdir().unwrap().into(),
+            &NET,
+            name,
+            model,
+            engine,
+            |_| Vec::new(),
+            Some(start_update),
+        )
+    }
+
     /// The same, with its settings in the folder `settings` of `dir`, and with its node on `net`. If
     /// another one has ended there, or runs there, it has the same networks.
     fn in_folder(
@@ -109,6 +132,18 @@ impl Machine {
         model: Option<&str>,
         engine: StandIn,
         engine_ports: impl FnOnce(u16) -> Vec<u16>,
+    ) -> Self {
+        Self::in_folder_with(dir, net, name, model, engine, engine_ports, None)
+    }
+
+    fn in_folder_with(
+        dir: Arc<TempDir>,
+        net: &'static TestNet,
+        name: &'static str,
+        model: Option<&str>,
+        engine: StandIn,
+        engine_ports: impl FnOnce(u16) -> Vec<u16>,
+        start_update: Option<StartUpdate>,
     ) -> Self {
         let config_dir = dir.path().join("settings");
         let mut engines = Vec::new();
@@ -127,6 +162,8 @@ impl Machine {
             // The test network has no router to ask, whatever is set.
             port_mapping: false,
             overflow: false,
+            look_for_updates: true,
+            failed_update: None,
             engines,
         };
         config.save_to(&config_dir.join("config.json")).unwrap();
@@ -144,6 +181,10 @@ impl Machine {
                 *started.lock().unwrap() = Some(handle.streams());
                 Ok(handle)
             }),
+            start_update,
+            after: None,
+            restart: RestartCell::default(),
+            has_started: HasStarted::default(),
             clock: Arc::new(|| TimeOfDay { hour: 9, minute: 41, second: 7 }),
         };
         let inbox = Inbox::watched(Arc::new(move |news| {
@@ -421,6 +462,40 @@ fn stopping() -> StandIn {
     })
 }
 
+/// An update thread that the test drives through the sink it is given.
+#[derive(Default)]
+struct ReadyForRestart {
+    sink: Mutex<Option<UpdateSink>>,
+    checks: AtomicUsize,
+    fetched: Mutex<Vec<FetchId>>,
+    swapped: AtomicBool,
+}
+
+impl UpdateControl for ReadyForRestart {
+    fn check(&self) {
+        self.checks.fetch_add(1, SeqCst);
+    }
+
+    fn fetch(&self, fetch: FetchId, _release: Release) {
+        self.fetched.lock().unwrap().push(fetch);
+    }
+
+    fn cancel(&self) {}
+
+    fn swap(&self) -> Result<(), UpdateProblem> {
+        self.swapped.store(true, SeqCst);
+        Ok(())
+    }
+
+    fn drop_old(&self) -> bool {
+        true
+    }
+
+    fn place(&self) -> Place {
+        Place::of("llm_mesh.exe".into())
+    }
+}
+
 /// Anna and Ben in one network, as each sees the other. Returns the invitation too.
 #[track_caller]
 fn pair(engine_of_b: StandIn) -> (Machine, Machine, String) {
@@ -586,6 +661,72 @@ fn a_is_answered_by_b() {
     }
     assert_eq!(a.engine.got().len(), 0);
     assert_eq!(b.engine.got().len(), 2);
+}
+
+#[test]
+fn anna_gets_the_whole_answer_before_ben_restarts() {
+    let update = Arc::new(ReadyForRestart::default());
+    let captured = update.clone();
+    let control: Arc<dyn UpdateControl> = update.clone();
+    let start: StartUpdate = Box::new(move |sink| {
+        *captured.sink.lock().unwrap() = Some(sink);
+        Ok(control)
+    });
+    let b = Machine::with_update("Ben", Some(B_MODEL), stopping(), start);
+    let a = Machine::new("Anna", None, StandIn::whole());
+    let invitation = a.create("Home");
+    b.join(&invitation);
+    a.sees(&b, MachineState::Ready, MEETING);
+    b.sees(&a, MachineState::NoModel, MEETING);
+
+    let mut client = a.send(&chat(Some(B_MODEL)));
+    begins(&mut client);
+    let version: Version = "99.0.0".parse().unwrap();
+    let release = Release { version, size: 1, sha256: [0; 32] };
+    let sink = update.sink.lock().unwrap().clone().expect("the update sink");
+    b.core.send(Command::CheckForUpdate);
+    let deadline = Instant::now() + PATIENCE;
+    while update.checks.load(SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "Ben did not ask for a check");
+        thread::sleep(Duration::from_millis(5));
+    }
+    sink(UpdateNews::Checked(Ok(Some(release))));
+    let found = UpdateLine::Found { version };
+    b.wait("the update is found", PATIENCE, |now| {
+        now.update.as_ref().and_then(|update| update.line) == Some(found)
+    });
+    b.core.send(Command::InstallUpdate);
+    b.wait("the download begins", PATIENCE, |now| {
+        matches!(
+            now.update.as_ref().and_then(|update| update.line),
+            Some(UpdateLine::Downloading { .. })
+        )
+    });
+    let fetch = update.fetched.lock().unwrap().last().copied().expect("a fetch");
+    sink(UpdateNews::Ready { fetch });
+    let waiting = UpdateLine::Waiting { version };
+    b.wait("Ben waits to restart", PATIENCE, |now| {
+        now.update.as_ref().and_then(|update| update.line) == Some(waiting)
+    });
+    a.sees(&b, MachineState::NotSharing, HEARD_WITHIN);
+    // Several ticks pass while Anna's answer is still held.
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        b.latest().update.as_ref().and_then(|update| update.line),
+        Some(waiting),
+        "Ben restarted while Anna's answer was still due"
+    );
+    assert!(!update.swapped.load(SeqCst), "the program was swapped while an answer was owed");
+    let reader = thread::spawn(move || rest(&mut client));
+    b.engine.release();
+    b.wait("Ben restarts", PATIENCE, |now| {
+        now.update.as_ref().and_then(|update| update.line) == Some(UpdateLine::Restarting)
+    });
+    assert!(update.swapped.load(SeqCst));
+    // Ben ends as the app does when its window closes; Anna still gets all of it.
+    drop(b);
+    assert_eq!(reader.join().expect("the reader"), LAST.to_owned() + DONE);
+    a.last_row(RequestState::Done, PATIENCE);
 }
 
 #[test]
@@ -1452,7 +1593,14 @@ fn the_app_starts_no_program_and_writes_only_its_settings() {
     #[cfg(windows)]
     assert_eq!(children(), programs);
 
-    let own = ["config.json", "friends.json", "identity.key", "network.lock", "networks.json"];
+    let own = [
+        "config.json",
+        "friend-names.json",
+        "friends.json",
+        "identity.key",
+        "network.lock",
+        "networks.json",
+    ];
     let own = own.map(|name| format!("settings/{name}"));
     let of_b = old.map(String::from).into_iter().chain(["settings/engine-keys.json".into()]);
     let of_b: Vec<_> = of_b.chain(own.clone()).collect();

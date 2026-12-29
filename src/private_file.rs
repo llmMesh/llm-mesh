@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use mesh_net::write_private_file;
 
-use crate::config::{set_aside, with_suffix};
+use crate::config::{free_name, set_aside};
 
 /// Far more than any of these files takes, in bytes.
 const SIZE_LIMIT: u64 = 1024 * 1024;
@@ -142,10 +142,12 @@ impl<T: Contents> Store<T> {
     }
 }
 
-/// All that is in the file, which is closed again. `None` if there is none.
+/// All that is in the file, which is closed again. `None` if there is none, nor a folder that could
+/// have it: where a file is in the place of that folder, Windows says that nothing was found, and
+/// Linux that this is no folder.
 fn read(path: &Path) -> Option<io::Result<Vec<u8>>> {
     match File::open(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => None,
         file => Some(file.and_then(read_all)),
     }
 }
@@ -158,18 +160,6 @@ fn read_all(file: File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(SIZE_LIMIT).read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-/// Where to keep an unusable file. Nobody can have the secrets of an older one again, so that is
-/// only replaced when nine are there.
-fn free_name(path: &Path) -> PathBuf {
-    let numbers = ["", "2", "3", "4", "5", "6", "7", "8", "9"];
-    let mut names = numbers.map(|number| with_suffix(path, &format!(".bad{number}"))).into_iter();
-    let last = names.next_back().expect("nine names");
-    let is_free = |name: &PathBuf| {
-        fs::symlink_metadata(name).is_err_and(|e| e.kind() == ErrorKind::NotFound)
-    };
-    names.find(is_free).unwrap_or(last)
 }
 
 #[cfg(test)]
@@ -191,6 +181,16 @@ mod tests {
         fn is_same(&self, other: &Self) -> bool {
             self == other
         }
+    }
+
+    #[test]
+    fn a_file_in_the_place_of_the_folder_holds_nothing_to_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let in_the_way = dir.path().join("folder");
+        fs::write(&in_the_way, "mine").unwrap();
+        let loaded = String::load_from(&in_the_way.join("a.json"));
+        assert!(matches!(loaded, Loaded::Missing), "{loaded:?}");
+        assert_eq!(fs::read_to_string(&in_the_way).unwrap(), "mine");
     }
 
     /// Whatever is there by now, for it was not this copy that read or wrote it.
