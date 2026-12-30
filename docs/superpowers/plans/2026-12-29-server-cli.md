@@ -375,11 +375,11 @@ is written by hand), `README.md`, `docs/releases/`.
 
 ### Task 11: seen for real, and the whole branch read (Claude)
 
-- [ ] Linux sandbox without graphical libraries: release build, first start, commands, LAN key from another address, update
+- [x] Linux sandbox without graphical libraries: release build, first start, commands, LAN key from another address, update
       from a stand-in, a new version that ends at once and the way back, stop during an answer; under systemd where one is at hand.
 - [ ] Disposable Windows: install, commands from an ordinary console, two updates in a row, going back, crash, stop during
       an answer, remove, who can read the folder.
-- [ ] Two servers in a network, one asking the other.
-- [ ] A fresh Opus reads the whole branch against the spec; faults go to omp.
+- [x] Two servers in a network, one asking the other.
+- [x] A fresh Opus reads the whole branch against the spec; faults go to omp.
 - [ ] `reports/Server checks.md`, `PLAN.md` (M12), `TODO.md`; wording for `AGENTS.md` proposed to the owner; the folder
       `E:\LLMMesh\target\cli-mode` deleted. The owner decides on the merge.

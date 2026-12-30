@@ -159,8 +159,13 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [ ] M12 LLM Mesh on a server, without a window (design `docs/superpowers/specs/2026-12-29-server-cli-design.md`, plan
       `docs/superpowers/plans/2026-12-29-server-cli.md`).
   - [x] Outline approved by the owner, who asked for plan and implementation to follow.
-  - [ ] Tasks 1 to 10 of the plan, written by omp and read by Opus.
-  - [ ] Task 11: seen for real on Linux and Windows, the whole branch read, and the owner's word on the merge.
+  - [x] Tasks 1 to 10 of the plan, written by omp and read by Opus.
+  - [x] The whole branch read by a fresh Opus; its ten faults are corrected.
+  - [x] Seen for real: Linux under systemd, two servers in a network, Windows in a console (`reports/Server checks.md`).
+  - [ ] The Windows service on a disposable Windows: install, commands from an ordinary console, update, going back, crash,
+        stop and shutdown during an answer, remove, who can read the folder. Never seen.
+  - [ ] The first release with the server: its workflow jobs have never run. Raise the version in `Cargo.toml` first.
+  - [ ] The owner's word on the merge, and on the wording of `AGENTS.md` ("one Rust binary").
 
 ## M1 follow-ups
 
