@@ -5,11 +5,13 @@ mod args;
 mod ask;
 mod control;
 mod folder;
+mod hand_over;
 #[cfg(windows)]
 mod rights;
 mod run;
 mod stop;
 mod texts;
+mod update;
 #[cfg(test)]
 mod tests;
 
@@ -39,11 +41,14 @@ pub fn run() -> ExitCode {
         What::Version | What::SelfCheck => print_line(&Version::running().to_string()),
         What::Help => print(args::HELP),
         What::Run => {
+            let place = crate::update::replace::Place::of(hand_over::program_path());
             let stop = StopSignal::new();
             stop::watch(stop.clone());
-            match run::run(asked.config_dir, stop) {
-                Ended::Well | Ended::HandOver => ExitCode::SUCCESS,
+            match run::run(asked.config_dir, &place, stop.clone()) {
+                Ended::Well => ExitCode::SUCCESS,
                 Ended::Failed => ExitCode::from(1),
+                Ended::HandOver if stop.is_asked() => ExitCode::SUCCESS,
+                Ended::HandOver => hand_over::hand_over(&place, how()),
             }
         }
         What::Tell(order) => ask::tell(asked.config_dir, order),
@@ -52,6 +57,16 @@ pub fn run() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+#[cfg(unix)]
+fn how() -> hand_over::How {
+    hand_over::How::Exec
+}
+
+#[cfg(windows)]
+fn how() -> hand_over::How {
+    hand_over::How::Child
 }
 
 pub(crate) fn log(message: std::fmt::Arguments<'_>) {

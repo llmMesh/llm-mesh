@@ -5,6 +5,8 @@ pub mod package;
 pub mod release;
 pub mod replace;
 pub mod restart;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod work;
 
 use std::fmt;
@@ -21,7 +23,6 @@ pub type FetchId = u64;
 
 /// What the update thread tells the core.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum UpdateNews {
     Checked(Result<Option<Release>, CouldNotAsk>),
     Progress { fetch: FetchId, percent: u8 },
@@ -49,7 +50,6 @@ pub trait UpdateControl: Send + Sync {
 }
 
 /// Starts the update thread. A `.new` left from before is removed.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn start(place: Place, news: UpdateSink, program: Program) -> io::Result<impl UpdateControl> {
     work::start(place, news, program)
 }
@@ -64,7 +64,6 @@ pub(crate) fn log(message: fmt::Arguments<'_>) {
 
 /// Why an update did not happen.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum UpdateProblem {
     NoConnection,
     BadDownload,
@@ -83,6 +82,20 @@ pub struct Version {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
+}
+
+impl serde::Serialize for Version {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Version {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|()| <D::Error as serde::de::Error>::custom("a version has three numbers"))
+    }
 }
 
 impl Version {

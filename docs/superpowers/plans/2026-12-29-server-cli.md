@@ -313,22 +313,22 @@ pub fn confirm(dir: &Path, place: &Place);
 pub fn hand_over(place: &Place, how: How) -> ExitCode;    pub enum How { Exec, Child, EndForService }
 ```
 
-- [ ] Order in `run`: `make_ready` is after the note is counted, so that a version that cannot read the settings goes back
+- [x] Order in `run`: `make_ready` is after the note is counted, so that a version that cannot read the settings goes back
       too; the lock before both; the control channel before the update.
-- [ ] A note whose `to` is the running version: `starts` + 1 is written; at the fourth start `go_back`, `failed_update` in
+- [x] A note whose `to` is the running version: `starts` + 1 is written; at the fourth start `go_back`, `failed_update` in
       `config.json`, note away, `HandOver`. If going back fails: logged, note away, `Go`. A note for another version is
       removed. Without a note `place.clean()`.
-- [ ] No update with `looks` false, `failed` equal to the new one, debug assertions without `LLM_MESH_UPDATE_URL`, a system
+- [x] No update with `looks` false, `failed` equal to the new one, debug assertions without `LLM_MESH_UPDATE_URL`, a system
       without an asset, or `stop` asked. 10 s for the answer, 300 s for the download, both ended by `stop` within a second.
-- [ ] `confirm` after 60 s of `Running` or at an orderly stop; it sets `HasStarted`.
-- [ ] `Exec`: same arguments and environment, path from before the swap. `Child`: the lock and channel are released before;
+- [x] `confirm` after 60 s of `Running` or at an orderly stop; it sets `HasStarted`.
+- [x] `Exec`: same arguments and environment, path from before the swap. `Child`: the lock and channel are released before;
       same console; the parent takes Ctrl+C and close without ending, by a handler of its own, not by the inherited "ignore";
       passes on the exit code. `EndForService`: task 9.
-- [ ] Tests with the stand-in of `fetch.rs`: found and installed; same version; failed one; no answer for 10 s; broken
+- [x] Tests with the stand-in of `fetch.rs`: found and installed; same version; failed one; no answer for 10 s; broken
       archive; a folder that cannot be written to; `update.json` that cannot be written → no swap; `stop` in the middle; starts
       1 to 4; a power cut after each step; settings unchanged. The real program, built with `LLM_MESH_UPDATE_URL` in the release
       check of task 11.
-- [ ] Commit "Server: updates itself when it starts, and goes back if that fails".
+- [x] Commit "Server: updates itself when it starts, and goes back if that fails".
 
 ### Task 9: the Windows service
 

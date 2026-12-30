@@ -9,7 +9,9 @@ use mesh_net::wire::PeerStatus;
 use tempfile::TempDir;
 
 use super::*;
-use crate::core::state::{HasStarted, KnownRelease, RestartCell, UpdateLine, UpdateView};
+use crate::core::state::{
+    HasStarted, KnownRelease, NotOffered, RestartCell, UpdateLine, UpdateView,
+};
 use crate::core::updates::{Times, UpdateSetup, Updates};
 use crate::network::life::NodeControl;
 use crate::proxy::{Gate, OwnStatus};
@@ -1156,6 +1158,34 @@ fn failed_update_keeps_that_version_out_of_the_line_and_is_cleared_when_it_runs(
     });
     old.settle();
     assert_eq!(saved_config(&old.temp).failed_update, None);
+}
+
+#[test]
+fn a_failed_version_is_known_but_not_offered_again() {
+    let version = v("99.0.0");
+    let rig = update_rig(|deps, _| {
+        deps.config.as_mut().unwrap().failed_update = Some("99.0.0".into());
+    });
+    let view = rig.result(Ok(Some(release(version))));
+    assert_eq!(view.known, KnownRelease::Available(version));
+    assert_eq!(view.line, None);
+    assert_eq!(view.not_offered, Some(NotOffered::FailedHere));
+}
+
+#[test]
+fn switching_updates_off_after_found_says_so_in_the_view() {
+    let rig = update_rig(|_, _| {});
+    let version = v("99.0.0");
+    let view = rig.found(version);
+    assert_eq!(view.line, Some(UpdateLine::Found { version }));
+    assert_eq!(view.not_offered, None);
+    let view = rig.saving(false);
+    assert_eq!(view.known, KnownRelease::Available(version));
+    assert_eq!(view.line, None);
+    assert_eq!(view.not_offered, Some(NotOffered::UpdatesOff));
+    let view = rig.saving(true);
+    assert_eq!(view.line, Some(UpdateLine::Found { version }));
+    assert_eq!(view.not_offered, None);
 }
 
 #[test]

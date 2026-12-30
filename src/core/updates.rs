@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::state::{HasStarted, KnownRelease, RestartCell, UpdateLine, UpdateView};
+use super::state::{HasStarted, KnownRelease, NotOffered, RestartCell, UpdateLine, UpdateView};
 use crate::proxy::{Gate, OwnStatus};
 use crate::update::release::Release;
 use crate::update::restart::{After, Restart};
@@ -168,11 +168,19 @@ impl Updates {
                         | UpdateLine::Restarting
                 )
             );
+        let not_offered = match self.known {
+            KnownRelease::Available(version) if self.failed_update == Some(version) => {
+                Some(NotOffered::FailedHere)
+            }
+            KnownRelease::Available(_) if !self.look_for_updates => Some(NotOffered::UpdatesOff),
+            _ => None,
+        };
         Some(UpdateView {
             running: self.running,
             known: self.known,
             line: self.line,
             can_update,
+            not_offered,
         })
     }
 

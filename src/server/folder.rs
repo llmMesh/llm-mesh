@@ -62,13 +62,14 @@ fn without_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
-/// Makes the folder private when it makes it, checks that it can be written to, and checks each
-/// settings file that is there.
-pub fn make_ready(dir: &Path) -> Result<(), String> {
-    make_ready_with(dir, make_private)
+/// Makes the folder when it is not there, closed to others as when it is made, and checks that it
+/// can be written to. Enough for the lock and the control channel, before the update checks the
+/// settings.
+pub fn prepare(dir: &Path) -> Result<(), String> {
+    prepare_with(dir, make_private)
 }
 
-fn make_ready_with(
+fn prepare_with(
     dir: &Path,
     close: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -87,7 +88,13 @@ fn make_ready_with(
             return Err(why);
         }
     }
-    check_writable(dir)?;
+    check_writable(dir)
+}
+
+/// Makes the folder private when it makes it, checks that it can be written to, and checks each
+/// settings file that is there.
+pub fn make_ready(dir: &Path) -> Result<(), String> {
+    prepare(dir)?;
     check_settings(dir)
 }
 
@@ -251,7 +258,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let parent = temp.path().join("parent");
         let dir = parent.join("settings");
-        let error = make_ready_with(&dir, |_| Err("it cannot be closed".into()))
+        let error = prepare_with(&dir, |_| Err("it cannot be closed".into()))
             .expect_err("a folder that is not closed was accepted");
         assert!(error.contains("it cannot be closed"), "{error}");
         assert!(!dir.exists());

@@ -2,7 +2,7 @@
 
 use crate::core::state::{
     EndpointState, EngineEntry, EngineRunning, KnownRelease, LanProblem, Machine, MachineState,
-    ModelShown, NodeState, Snapshot, UpdateLine, UpdateView, port_sentence,
+    ModelShown, NodeState, NotOffered, Snapshot, UpdateLine, UpdateView, port_sentence,
 };
 use crate::network::life::NodeProblem;
 use crate::update::{UpdateProblem, Version};
@@ -113,6 +113,21 @@ pub fn lan_closed_reason(snapshot: &Snapshot) -> String {
 /// The words of an update, if there is something to say about one.
 pub(crate) fn update_text(update: &UpdateView) -> Option<String> {
     if let Some(line) = update.line {
+        if matches!(line, UpdateLine::Found { .. } | UpdateLine::Waiting { .. })
+            && let KnownRelease::Available(version) = update.known
+        {
+            match update.not_offered {
+                Some(NotOffered::UpdatesOff) => {
+                    return Some(format!("Version {version} is available. Updates are off."));
+                }
+                Some(NotOffered::FailedHere) => {
+                    return Some(format!(
+                        "Version {version} is available, but it did not start here. It is not tried again."
+                    ));
+                }
+                None => {}
+            }
+        }
         return Some(match line {
             UpdateLine::Found { version } => format!(
                 "Version {version} is available. It is installed at the next start."
@@ -132,10 +147,31 @@ pub(crate) fn update_text(update: &UpdateView) -> Option<String> {
         });
     }
     match update.known {
-        KnownRelease::Available(version) => Some(format!(
-            "Version {version} is available. It is installed at the next start."
-        )),
+        KnownRelease::Available(version) => Some(match update.not_offered {
+            Some(NotOffered::UpdatesOff) => {
+                format!("Version {version} is available. Updates are off.")
+            }
+            Some(NotOffered::FailedHere) => format!(
+                "Version {version} is available, but it did not start here. It is not tried again."
+            ),
+            None => format!("Version {version} is available. It is installed at the next start."),
+        }),
         _ => None,
+    }
+}
+
+/// The version whose sentence is that it is installed at the next start, if the update says that.
+pub(crate) fn installable(update: &UpdateView) -> Option<Version> {
+    if update.not_offered.is_some() {
+        return None;
+    }
+    match update.line {
+        Some(UpdateLine::Found { version } | UpdateLine::Waiting { version }) => Some(version),
+        Some(_) => None,
+        None => match update.known {
+            KnownRelease::Available(version) => Some(version),
+            _ => None,
+        },
     }
 }
 

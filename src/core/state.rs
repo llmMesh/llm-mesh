@@ -390,6 +390,17 @@ pub struct UpdateView {
     pub line: Option<UpdateLine>,
     /// Whether Settings offers *Update* now.
     pub can_update: bool,
+    /// Why the available version is not offered, if it is not.
+    pub not_offered: Option<NotOffered>,
+}
+
+/// Why a version that is known is not offered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NotOffered {
+    /// Updates are off.
+    UpdatesOff,
+    /// This version failed to start here before.
+    FailedHere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

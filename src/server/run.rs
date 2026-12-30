@@ -1,7 +1,8 @@
 //! The server's own run: the settings folder, the core, the control channel, the retries and the
 //! stop.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -15,16 +16,21 @@ use super::control;
 use super::folder;
 use super::stop::StopSignal;
 use super::texts;
+use super::update;
 use crate::config::Config;
 use crate::core::state::{
     Command, EndpointState, HasStarted, NodeState, RestartCell, Snapshot, port_sentence,
 };
 use crate::core::{self, CoreHandle};
 use crate::instance;
-use crate::machine::{self, Outside, USUAL_PORTS};
+use crate::machine::{self, Outside, StartUpdate, USUAL_PORTS};
 use crate::network;
 use crate::proxy::Gate;
+use crate::update::replace::Place;
 use crate::update::Version;
+
+/// How long the server runs before an update is confirmed.
+pub(super) const CONFIRM_WITHIN: Duration = Duration::from_secs(60);
 
 /// How long the log thread has to finish after the core ends.
 const LOGGER_WAIT: Duration = Duration::from_secs(2);
@@ -52,7 +58,6 @@ impl Rhythm {
 pub enum Ended {
     Well,
     Failed,
-    #[allow(dead_code)] // the update at the start hands over, in task 8
     HandOver,
 }
 
@@ -171,10 +176,18 @@ fn node_trouble(snapshot: &Snapshot) -> bool {
 }
 
 /// Runs the server until it is stopped.
-pub fn run(asked_dir: Option<PathBuf>, stop: StopSignal) -> Ended {
-    let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("llm-mesh-server"));
-    let dir = folder::of(asked_dir, &program);
-    if let Err(why) = folder::make_ready(&dir) {
+pub fn run(asked_dir: Option<PathBuf>, place: &Place, stop: StopSignal) -> Ended {
+    run_with(update::Source::real(), asked_dir, place, stop)
+}
+
+pub(super) fn run_with(
+    source: update::Source,
+    asked_dir: Option<PathBuf>,
+    place: &Place,
+    stop: StopSignal,
+) -> Ended {
+    let dir = folder::of(asked_dir, place.program());
+    if let Err(why) = folder::prepare(&dir) {
         eprintln!("llm-mesh-server: {why}");
         return Ended::Failed;
     }
@@ -187,6 +200,13 @@ pub fn run(asked_dir: Option<PathBuf>, stop: StopSignal) -> Ended {
     };
     let gate = Gate::default();
     let steering = Steering::new(stop.clone(), gate.clone());
+    let (looks, failed) = update::settings(&dir);
+    let stage = if update::will_check(looks, &source) {
+        "looking for a new version"
+    } else {
+        "preparing the server"
+    };
+    steering.set_stage(Stage::Starting(stage));
     let listening = match control::listen(&dir, None, steering.clone()) {
         Ok(listening) => listening,
         Err(e) => {
@@ -199,17 +219,47 @@ pub fn run(asked_dir: Option<PathBuf>, stop: StopSignal) -> Ended {
         Version::running(),
         dir.display()
     ));
+    let after = match update::at_start(place, &dir, looks, failed, &stop, &source) {
+        update::Next::HandOver => {
+            drop(listening);
+            drop(instance);
+            return after_update_ended(&stop);
+        }
+        update::Next::Go(after) => {
+            if stop.is_asked() {
+                drop(listening);
+                drop(instance);
+                return Ended::Well;
+            }
+            after
+        }
+    };
+    if let Err(why) = folder::make_ready(&dir) {
+        eprintln!("llm-mesh-server: {why}");
+        return Ended::Failed;
+    }
     let name = computer_name();
     let defaults = Config { display_name: name.clone(), ..Config::defaults() };
+    let start_update: Option<StartUpdate> = if update::may_check(&source) {
+        let place = place.clone();
+        let start: StartUpdate = Box::new(move |sink| {
+            crate::update::start(place.clone(), sink, crate::update::Program::Server)
+                .map(|control| Arc::new(control) as Arc<dyn crate::update::UpdateControl>)
+        });
+        Some(start)
+    } else {
+        None
+    };
+    let has_started = HasStarted::default();
     let outside = Outside {
-        config_dir: dir,
+        config_dir: dir.clone(),
         defaults,
         engine_ports: USUAL_PORTS.into(),
         start_node: Box::new(network::life::on_public_net),
-        start_update: None,
-        after: None,
+        start_update,
+        after,
         restart: RestartCell::default(),
-        has_started: HasStarted::default(),
+        has_started: has_started.clone(),
         gate: gate.clone(),
         clock: Arc::new(crate::clock::local_time),
     };
@@ -219,12 +269,81 @@ pub fn run(asked_dir: Option<PathBuf>, stop: StopSignal) -> Ended {
     let logger = spawn_logger(updates, steering.clone());
     let _ = core.ask(Command::CompleteFirstRun { display_name: name });
     steering.set_stage(Stage::Running);
+    let confirmer = Confirm::start(&dir, place, &has_started, CONFIRM_WITHIN);
     let ended = serve(&core, &steering, &stop, &gate, Rhythm::REAL);
+    match ended {
+        Ended::Well => confirmer.confirm_now(&dir, place, &has_started),
+        _ => confirmer.cancel(),
+    }
     drop(listening);
     logger.wait(LOGGER_WAIT);
     drop(steering);
     drop(instance);
     ended
+}
+
+/// After the swap or going back: a stop in the meantime ends this copy well, without a hand-over.
+pub(super) fn after_update_ended(stop: &StopSignal) -> Ended {
+    if stop.is_asked() {
+        super::log(format_args!("server: stopped before the hand-over"));
+        Ended::Well
+    } else {
+        Ended::HandOver
+    }
+}
+
+/// Removes the note of an update once the server has run for a while, or at an orderly stop.
+pub(super) struct Confirm {
+    done: Arc<AtomicBool>,
+    cancel: Option<mpsc::Sender<()>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl Confirm {
+    pub(super) fn start(dir: &Path, place: &Place, has_started: &HasStarted, within: Duration) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        let (cancel, canceled) = mpsc::channel();
+        let flag = done.clone();
+        let dir = dir.to_path_buf();
+        let place = place.clone();
+        let has_started = has_started.clone();
+        let spawned = thread::Builder::new().name("server-confirm".into()).spawn(move || {
+            if !matches!(canceled.recv_timeout(within), Err(RecvTimeoutError::Timeout)) {
+                return;
+            }
+            if flag.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            update::confirm(&dir, &place);
+            has_started.set();
+        });
+        match spawned {
+            Ok(handle) => Self { done, cancel: Some(cancel), handle: Some(handle) },
+            Err(error) => {
+                super::log(format_args!("server: cannot start the timer that confirms the update: {error}"));
+                Self { done, cancel: None, handle: None }
+            }
+        }
+    }
+
+    pub(super) fn confirm_now(mut self, dir: &Path, place: &Place, has_started: &HasStarted) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            update::confirm(dir, place);
+            has_started.set();
+        }
+        self.finish();
+    }
+
+    pub(super) fn cancel(mut self) {
+        self.finish();
+    }
+
+    fn finish(&mut self) {
+        self.cancel.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Serves commands and keeps the endpoint, the LAN and the node tried until the stop.
@@ -371,6 +490,7 @@ pub(super) fn spawn_logger(
         let mut last_lan: Option<(bool, bool, Option<crate::core::state::LanProblem>)> = None;
         let mut last_node: Option<NodeState> = None;
         let mut last_update: Option<String> = None;
+        let mut said_available: Vec<Version> = Vec::new();
         while let Some(snapshot) = futures::executor::block_on(updates.next()) {
             steering.snapshot_seen();
             if last_endpoint.as_ref() != Some(&snapshot.endpoint) {
@@ -407,9 +527,17 @@ pub(super) fn spawn_logger(
                 last_node = Some(snapshot.network.node);
             }
             let update = snapshot.update.as_ref().and_then(texts::update_text);
+            let installable = snapshot.update.as_ref().and_then(texts::installable);
             if update != last_update {
                 if let Some(text) = &update {
-                    super::log(format_args!("update: {text}"));
+                    let already_said =
+                        installable.is_some_and(|version| said_available.contains(&version));
+                    if !already_said {
+                        super::log(format_args!("update: {text}"));
+                        if let Some(version) = installable {
+                            said_available.push(version);
+                        }
+                    }
                 }
                 last_update = update;
             }

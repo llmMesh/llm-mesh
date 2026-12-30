@@ -15,7 +15,7 @@ use super::stop::StopSignal;
 use crate::core::state::{
     Command, EndpointState, EngineEntry, EngineRunning, FoundEngine, Invitation, KnownRelease,
     LanProblem, LanView, LinkShown, Machine as PeerMachine, MachineState, ModelShown, NetworkName,
-    NodeState, Snapshot, UpdateLine, UpdateView,
+    NodeState, NotOffered, Snapshot, UpdateLine, UpdateView,
 };
 use crate::engines::EngineId;
 use crate::network::invitation::Hidden;
@@ -180,6 +180,7 @@ fn status_reads_as_the_example() {
         known: KnownRelease::Available(version),
         line: Some(UpdateLine::Found { version }),
         can_update: true,
+        not_offered: None,
     });
     let text = super::texts::status(&snapshot);
     let expected = format!(
@@ -1084,6 +1085,113 @@ fn a_stop_command_does_not_count_as_a_signal() {
     assert!(!first.is_asked_again());
     first.signal();
     assert!(first.is_asked_again());
+}
+
+#[test]
+fn the_available_version_is_in_the_status_and_once_in_the_log() {
+    let version: Version = "9.9.9".parse().unwrap();
+    let mut snapshot = Snapshot::for_tests();
+    snapshot.update = Some(UpdateView {
+        running: Version::running(),
+        known: KnownRelease::Available(version),
+        line: Some(UpdateLine::Found { version }),
+        can_update: false,
+        not_offered: None,
+    });
+    let text = super::texts::status(&snapshot);
+    assert!(
+        text.contains("Update     Version 9.9.9 is available. It is installed at the next start."),
+        "{text}"
+    );
+    let (sender, updates) = futures::channel::mpsc::unbounded::<Arc<Snapshot>>();
+    let steer = Steering::new(StopSignal::new(), Gate::default());
+    let logger = run::spawn_logger(updates, steer);
+    let _ = sender.unbounded_send(Arc::new(snapshot.clone()));
+    let _ = sender.unbounded_send(Arc::new(snapshot.clone()));
+    drop(sender);
+    logger.wait(Duration::from_secs(2));
+    let lines: Vec<String> = logs()
+        .into_iter()
+        .filter(|line| {
+            line.contains("Version 9.9.9 is available. It is installed at the next start.")
+        })
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+#[test]
+fn a_failed_or_switched_off_version_says_why_in_the_status_and_log() {
+    let version: Version = "9.9.8".parse().unwrap();
+    for (why, sentence) in [
+        (
+            NotOffered::FailedHere,
+            "Version 9.9.8 is available, but it did not start here. It is not tried again.",
+        ),
+        (NotOffered::UpdatesOff, "Version 9.9.8 is available. Updates are off."),
+    ] {
+        let mut snapshot = Snapshot::for_tests();
+        snapshot.update = Some(UpdateView {
+            running: Version::running(),
+            known: KnownRelease::Available(version),
+            line: None,
+            can_update: false,
+            not_offered: Some(why),
+        });
+        let text = super::texts::status(&snapshot);
+        assert!(text.contains(&format!("Update     {sentence}")), "{text}");
+        let (sender, updates) = futures::channel::mpsc::unbounded::<Arc<Snapshot>>();
+        let steer = Steering::new(StopSignal::new(), Gate::default());
+        let logger = run::spawn_logger(updates, steer);
+        let _ = sender.unbounded_send(Arc::new(snapshot.clone()));
+        let _ = sender.unbounded_send(Arc::new(snapshot));
+        drop(sender);
+        logger.wait(Duration::from_secs(2));
+        let lines: Vec<String> =
+            logs().into_iter().filter(|line| line.contains(sentence)).collect();
+        assert_eq!(lines.len(), 1, "{why:?}: {lines:?}");
+    }
+}
+
+#[test]
+fn confirm_happens_after_the_time_or_at_an_orderly_stop() {
+    assert_eq!(run::CONFIRM_WITHIN, Duration::from_secs(60));
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("settings");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = temp.path().join("llm-mesh-server");
+    std::fs::write(&program, b"program").unwrap();
+    let place = crate::update::replace::Place::of(program);
+    let note = super::update::Note {
+        from: "0.0.1".parse().unwrap(),
+        to: Version::running(),
+        starts: 1,
+    };
+    let note_bytes = serde_json::to_vec(&note).unwrap();
+
+    std::fs::write(dir.join("update.json"), &note_bytes).unwrap();
+    let has_started = crate::core::state::HasStarted::default();
+    let confirmer = run::Confirm::start(&dir, &place, &has_started, Duration::from_millis(80));
+    assert!(!has_started.is_set());
+    wait_until("the update to be confirmed", Duration::from_secs(2), || {
+        has_started.is_set()
+    });
+    assert!(!dir.join("update.json").exists());
+    confirmer.cancel();
+
+    std::fs::write(dir.join("update.json"), &note_bytes).unwrap();
+    let has_started = crate::core::state::HasStarted::default();
+    let confirmer = run::Confirm::start(&dir, &place, &has_started, Duration::from_secs(60));
+    assert!(!has_started.is_set());
+    confirmer.confirm_now(&dir, &place, &has_started);
+    assert!(has_started.is_set());
+    assert!(!dir.join("update.json").exists());
+
+    std::fs::write(dir.join("update.json"), &note_bytes).unwrap();
+    let has_started = crate::core::state::HasStarted::default();
+    let confirmer = run::Confirm::start(&dir, &place, &has_started, Duration::from_secs(60));
+    confirmer.cancel();
+    assert!(!has_started.is_set());
+    assert!(dir.join("update.json").exists());
 }
 
 #[test]

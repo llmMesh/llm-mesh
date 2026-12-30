@@ -14,16 +14,13 @@ use super::Version;
 use super::release::{Program, Release};
 
 /// The largest program that is unpacked from an archive, 200 MB.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
 
 /// The largest that a Linux archive may unpack to in all, 400 MB.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_STREAM: u64 = 400 * 1024 * 1024;
 
 /// What is taken out of a release's archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Package {
     pub program: Vec<u8>,
     pub licenses: Option<Vec<u8>>,
@@ -31,11 +28,9 @@ pub struct Package {
 
 /// The archive is not the one that the release describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct BadPackage;
 
 /// Checks the archive against the release, then takes its program and licenses.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn open(archive: &[u8], release: &Release, program: Program) -> Result<Package, BadPackage> {
     if archive.len() as u64 != release.size {
         return Err(BadPackage);
@@ -54,7 +49,6 @@ pub fn open(archive: &[u8], release: &Release, program: Program) -> Result<Packa
 }
 
 /// Unpacks the program and, if there, the licenses from a zip.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn unpack_zip(zip: &[u8], program: Program, limit: u64) -> Result<Package, BadPackage> {
     let name = program_file(program);
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|_| BadPackage)?;
@@ -71,7 +65,6 @@ fn unpack_zip(zip: &[u8], program: Program, limit: u64) -> Result<Package, BadPa
 }
 
 /// The name of the program inside a Windows zip.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn program_file(program: Program) -> &'static str {
     match program {
         Program::Window => "llm_mesh.exe",
@@ -80,7 +73,6 @@ fn program_file(program: Program) -> &'static str {
 }
 
 /// Takes the program and, if there, the licenses from the Linux archive of `version`.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn unpack_tar(
     archive: &[u8],
     version: Version,
@@ -131,7 +123,6 @@ fn unpack_tar(
 }
 
 /// Whether `path` is the folder itself or a plain name under it, with no `..` or root.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn under_folder(path: &Path, folder: &str) -> bool {
     let mut components = path.components();
     match components.next() {
@@ -142,7 +133,6 @@ fn under_folder(path: &Path, folder: &str) -> bool {
 }
 
 /// Reads bytes and refuses a stream longer than `limit`.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 struct Counted<R> {
     inner: R,
     limit: u64,
@@ -161,7 +151,6 @@ impl<R: Read> Read for Counted<R> {
 }
 
 /// Reads an entry in full, refusing more than `limit` bytes.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn read_limited(mut reader: impl Read, limit: u64) -> Result<Vec<u8>, BadPackage> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 64 * 1024];
@@ -179,31 +168,19 @@ fn read_limited(mut reader: impl Read, limit: u64) -> Result<Vec<u8>, BadPackage
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Cursor, Write};
-
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
     use sha2::{Digest, Sha256};
-    use zip::write::SimpleFileOptions;
-    use zip::{CompressionMethod, ZipWriter};
+    use zip::CompressionMethod;
 
     use super::*;
     use crate::update::Version;
     use crate::update::release::Release;
+    use crate::update::test_support::{
+        directory, file, hardlink, symlink, tar_gz, zip_of,
+    };
 
     const PROGRAM: &[u8] = b"MZ the program that the release holds";
     const LICENSES: &[u8] = b"MIT License\n";
     const VERSION: Version = Version { major: 0, minor: 1, patch: 0 };
-
-    fn zip_of(files: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        let options = SimpleFileOptions::default().compression_method(method);
-        for (name, data) in files {
-            writer.start_file(*name, options).unwrap();
-            writer.write_all(data).unwrap();
-        }
-        writer.finish().unwrap().into_inner()
-    }
 
     fn release_for(archive: &[u8]) -> Release {
         release_for_version(archive, VERSION)
@@ -376,67 +353,12 @@ mod tests {
         zip[central + 24..central + 28].copy_from_slice(&claimed.to_le_bytes());
     }
 
-    struct TarFile<'a> {
-        name: &'a str,
-        kind: u8,
-        data: &'a [u8],
-        link: Option<&'a str>,
-    }
-
-    fn file<'a>(name: &'a str, data: &'a [u8]) -> TarFile<'a> {
-        TarFile { name, kind: b'0', data, link: None }
-    }
-
-    fn directory<'a>(name: &'a str) -> TarFile<'a> {
-        TarFile { name, kind: b'5', data: &[], link: None }
-    }
-
-    fn symlink<'a>(name: &'a str, target: &'a str) -> TarFile<'a> {
-        TarFile { name, kind: b'2', data: &[], link: Some(target) }
-    }
-
-    fn hardlink<'a>(name: &'a str, target: &'a str) -> TarFile<'a> {
-        TarFile { name, kind: b'1', data: &[], link: Some(target) }
-    }
-
     fn folder() -> String {
         format!("llm-mesh-server-v{VERSION}-linux-x64")
     }
 
     fn program_path() -> String {
         format!("{}/llm-mesh-server", folder())
-    }
-
-    fn tar_gz(entries: &[TarFile<'_>]) -> Vec<u8> {
-        let mut tar = Vec::new();
-        for entry in entries {
-            let mut header = [0u8; 512];
-            header[..entry.name.len()].copy_from_slice(entry.name.as_bytes());
-            header[100..108].copy_from_slice(b"0000755\0");
-            header[108..116].copy_from_slice(b"0000000\0");
-            header[116..124].copy_from_slice(b"0000000\0");
-            let size = format!("{:011o}\0", entry.data.len());
-            header[124..136].copy_from_slice(size.as_bytes());
-            header[136..148].copy_from_slice(b"00000000000\0");
-            header[148..156].copy_from_slice(b"        ");
-            header[156] = entry.kind;
-            if let Some(link) = entry.link {
-                header[157..157 + link.len()].copy_from_slice(link.as_bytes());
-            }
-            header[257..263].copy_from_slice(b"ustar\0");
-            header[263..265].copy_from_slice(b"00");
-            let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
-            let checksum = format!("{sum:06o}\0 ");
-            header[148..156].copy_from_slice(checksum.as_bytes());
-            tar.extend_from_slice(&header);
-            tar.extend_from_slice(entry.data);
-            let padding = (512 - entry.data.len() % 512) % 512;
-            tar.extend(std::iter::repeat_n(0u8, padding));
-        }
-        tar.extend_from_slice(&[0u8; 1024]);
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&tar).unwrap();
-        encoder.finish().unwrap()
     }
 
     fn good_tar() -> Vec<u8> {

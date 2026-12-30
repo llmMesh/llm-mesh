@@ -5,7 +5,6 @@ use serde::Deserialize;
 use super::Version;
 
 /// The largest archive that GitHub may announce, 100 MB.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_SIZE: u64 = 100 * 1024 * 1024;
 
 /// A release that is newer than the running version, as GitHub describes it.
@@ -18,13 +17,12 @@ pub struct Release {
 
 /// Which of the two programs an update is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // the server uses Program::Server from task 8 on
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Program {
     Window,
     Server,
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Program {
     /// Whether updates are offered for this program on this system.
     pub fn is_offered(self) -> bool {
@@ -39,7 +37,6 @@ impl Program {
 }
 
 /// The name of the archive that holds `program` of `version` for this system.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn asset_name(program: Program, version: Version) -> String {
     match program {
         Program::Window => format!("llm-mesh-v{version}-windows-x64.zip"),
@@ -51,7 +48,6 @@ pub fn asset_name(program: Program, version: Version) -> String {
 }
 
 /// The release in GitHub's answer that is newer than `running`, if one counts.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn newer(json: &[u8], running: Version, program: Program) -> Option<Release> {
     #[derive(Deserialize)]
     struct Answer {
@@ -86,7 +82,6 @@ pub fn newer(json: &[u8], running: Version, program: Program) -> Option<Release>
 }
 
 /// Reads `sha256:` and 64 hex digits.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn parse_digest(digest: &str) -> Option<[u8; 32]> {
     let hex = digest.strip_prefix("sha256:")?;
     if hex.len() != 64 {
@@ -99,7 +94,6 @@ fn parse_digest(digest: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),

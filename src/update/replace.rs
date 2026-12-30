@@ -12,25 +12,40 @@ use super::log;
 use super::package::Package;
 
 /// How long a rename or a removal waits for a file that something else holds for a moment.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(super) const WAIT_FOR_FILE: Duration = Duration::from_secs(5);
 /// How long the waiting between two tries is.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const PAUSE: Duration = Duration::from_millis(50);
 
 /// The program and the three names beside it: `.new`, `.old` and `.failed`.
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Place {
     pub(super) program: PathBuf,
     pub(super) new: PathBuf,
     pub(super) old: PathBuf,
-    #[allow(dead_code)] // the server uses it from task 8 on
     pub(super) failed: PathBuf,
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Place {
+    /// Where the program itself is.
+    pub fn program(&self) -> &Path {
+        &self.program
+    }
+
+    /// Where the new program is written before it takes the program's name.
+    pub fn new_path(&self) -> &Path {
+        &self.new
+    }
+
+    #[cfg(test)]
+    pub(crate) fn old_path(&self) -> &Path {
+        &self.old
+    }
+
+    #[cfg(test)]
+    pub(crate) fn failed_path(&self) -> &Path {
+        &self.failed
+    }
+
     /// The place of the program at `program`.
     pub fn of(program: PathBuf) -> Self {
         let new = beside(&program, ".new");
@@ -154,17 +169,16 @@ impl Place {
         self.swap_back_within(WAIT_FOR_FILE)
     }
 
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub(super) fn swap_back_within(&self, within: Duration) -> io::Result<()> {
         rename_within(&self.old, &self.program, within)
     }
 
     /// Puts `.old` back under the program's name, also while the program runs.
-    #[allow(dead_code)] // the server uses it from task 8 on
     pub fn go_back(&self) -> io::Result<()> {
         self.go_back_within(WAIT_FOR_FILE)
     }
 
-    #[allow(dead_code)] // the server uses it from task 8 on
     pub(super) fn go_back_within(&self, within: Duration) -> io::Result<()> {
         require_plain_file(&self.old)?;
         clear_file(&self.failed, within)?;
@@ -214,7 +228,6 @@ impl Place {
     }
 
     /// Removes `.new`, `.old` and `.failed` left from before.
-    #[allow(dead_code)] // the server uses it from task 8 on
     pub fn clean(&self) {
         self.drop_new();
         let _ = fs::remove_file(&self.old);
@@ -248,17 +261,14 @@ impl Place {
         fs::rename(&self.program, &self.old)
     }
 
-    #[allow(dead_code)] // the server uses it from task 8 on
     fn link_failed(&self, _within: Duration) -> io::Result<()> {
         fs::hard_link(&self.program, &self.failed)
     }
 
-    #[allow(dead_code)] // the server uses it from task 8 on
     fn move_program_to_failed(&self, _within: Duration) -> io::Result<()> {
         fs::rename(&self.program, &self.failed)
     }
 
-    #[allow(dead_code)] // the server uses it from task 8 on
     fn move_old_over_program(&self, within: Duration) -> io::Result<()> {
         rename_within(&self.old, &self.program, within)
     }
@@ -289,30 +299,24 @@ impl Place {
 }
 
 /// A step of `swap` or `go_back`.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 type Step = fn(&Place, Duration) -> io::Result<()>;
 
 /// The way with a hard link: `.old` becomes another name of the running program, then `.new`
 /// takes the program's name in one step.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const WITH_LINK: [Step; 2] = [Place::link_old, Place::replace_with_new];
 
 /// The way for a disk without hard links: the program becomes `.old`, then `.new` takes its name.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const WITH_TWO_RENAMES: [Step; 2] = [Place::move_old_away, Place::replace_with_new];
 
 /// The way back with a hard link: `.failed` becomes another name of the running program, then
 /// `.old` takes the program's name in one step.
-#[allow(dead_code)] // the server uses it from task 8 on
 const BACK_WITH_LINK: [Step; 2] = [Place::link_failed, Place::move_old_over_program];
 
 /// The way back without hard links: the running program becomes `.failed`, then `.old` takes its
 /// name.
-#[allow(dead_code)] // the server uses it from task 8 on
 const BACK_WITH_TWO_RENAMES: [Step; 2] =
     [Place::move_program_to_failed, Place::move_old_over_program];
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn run(steps: &[Step], place: &Place, within: Duration) -> io::Result<()> {
     for step in steps {
         step(place, within)?;
@@ -320,7 +324,6 @@ fn run(steps: &[Step], place: &Place, within: Duration) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn beside(program: &Path, suffix: &str) -> PathBuf {
     #[cfg(windows)]
     {
@@ -341,7 +344,6 @@ fn beside(program: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Removes `path`; there being none is fine. Waits for a file held for a moment.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn clear_file(path: &Path, within: Duration) -> io::Result<()> {
     retry(within, || match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -351,7 +353,6 @@ fn clear_file(path: &Path, within: Duration) -> io::Result<()> {
 }
 
 /// Checks that `path` is a plain file, before anything else is changed.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn require_plain_file(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.file_type().is_file() {
         Ok(())
@@ -363,7 +364,6 @@ fn require_plain_file(path: &Path) -> io::Result<()> {
 /// Takes away the hard link made by the first way. Windows may refuse to delete a hard link to a
 /// running program, but renaming removes one of its names: the link is renamed over the program's
 /// own name. If that fails too, the link is left and the cause logged.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn take_link_away(program: &Path, link: &Path) {
     let removed = match fs::remove_file(link) {
         Ok(()) => return,
@@ -375,7 +375,6 @@ fn take_link_away(program: &Path, link: &Path) {
     }
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
@@ -383,7 +382,6 @@ fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Gives `new` the mode of the program that it replaces, before anything runs it.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn keep_mode(program: &Path, new: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -397,7 +395,6 @@ fn keep_mode(program: &Path, new: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn write_problem(error: &io::Error) -> UpdateProblem {
     if error.kind() == io::ErrorKind::StorageFull {
         UpdateProblem::DiskFull
@@ -406,13 +403,11 @@ fn write_problem(error: &io::Error) -> UpdateProblem {
     }
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn rename_within(from: &Path, to: &Path, within: Duration) -> io::Result<()> {
     retry(within, || fs::rename(from, to))
 }
 
 /// Repeats an operation that something else holds for a moment, up to `within`.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn retry<T>(within: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let deadline = Instant::now() + within;
     loop {
@@ -431,12 +426,10 @@ fn retry<T>(within: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io:
 }
 
 /// Whether another process holds the file for a moment: Windows refuses with 5, 32 or 33.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn held(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5 | 32 | 33)) || error.kind() == io::ErrorKind::WouldBlock
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }

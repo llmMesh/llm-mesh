@@ -272,6 +272,7 @@ fn with_an_update(snapshot: Snapshot) -> Snapshot {
             known: KnownRelease::Available(version),
             line: Some(UpdateLine::Found { version }),
             can_update: true,
+            not_offered: None,
         }),
         ..snapshot
     }

@@ -17,13 +17,11 @@ use super::replace::{Place, WAIT_FOR_FILE};
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 const STARTED_WITHIN: Duration = Duration::from_secs(60);
 /// How often the waiting looks whether the new program has ended or spoken.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(20);
 /// How long the output of a program that has ended is read for its word.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 const LAST_WORDS: Duration = Duration::from_secs(5);
 /// How much of what a self-check prints is read, 1 KB.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_SELF_CHECK_OUTPUT: u64 = 1024;
 /// The longest line of standard output that is kept, 1 KB.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
@@ -41,7 +39,6 @@ pub enum Asked {
 
 /// How this copy of the app came to run after an update.
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum After {
     /// The old program was replaced by version `from`.
     UpdatedFrom(Version),
@@ -84,7 +81,6 @@ fn next_version<I: Iterator<Item = OsString>>(args: &mut std::iter::Peekable<I>)
 /// Starts the new program once with `--self-check` and sees that it prints `expected` and ends
 /// within `within` with code 0. `stop` is looked at within the polling interval; when it says
 /// so, the child is killed, waited for, and an error is returned.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn self_check(
     new: &Path,
     expected: Version,
@@ -374,14 +370,12 @@ fn trim_line(mut line: &[u8]) -> &[u8] {
     line
 }
 
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Children are started without a console window of their own.
 #[cfg(windows)]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn no_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
 
@@ -390,97 +384,31 @@ fn no_console(command: &mut Command) {
 }
 
 #[cfg(not(windows))]
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn no_console(_command: &mut Command) {}
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    #[cfg(windows)]
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, PoisonError};
 
     use tempfile::{TempDir, tempdir};
 
     use super::*;
+    use crate::update::test_support::{
+        PATIENCE, echo, exit, log_args, program_name, script, spin, wait_args,
+    };
+    #[cfg(windows)]
+    use crate::update::test_support::wait_for;
     use crate::whole_machines::CHILDREN;
 
-    const PATIENCE: Duration = Duration::from_secs(30);
     const FOLDER: &str = "Mes amis é";
 
     fn v(text: &str) -> Version {
         text.parse().unwrap()
-    }
-
-    fn program_name() -> &'static str {
-        if cfg!(windows) { "mesh ami.cmd" } else { "mesh ami" }
-    }
-
-    fn script(path: &Path, lines: &[String]) {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).unwrap();
-        }
-        #[cfg(windows)]
-        let content = format!("@echo off\r\n{}\r\n", lines.join("\r\n"));
-        #[cfg(not(windows))]
-        let content = format!("#!/bin/sh\n{}\n", lines.join("\n"));
-        fs::write(path, content).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            let mut permissions = fs::metadata(path).unwrap().permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(path, permissions).unwrap();
-        }
-    }
-
-    fn echo(text: &str) -> String {
-        format!("echo {text}")
-    }
-
-    fn exit(code: i32) -> String {
-        if cfg!(windows) { format!("exit /b {code}") } else { format!("exit {code}") }
-    }
-
-    fn log_args(file: &str) -> String {
-        if cfg!(windows) {
-            format!("echo %* > \"%~dp0{file}\"")
-        } else {
-            format!("printf '%s\\n' \"$*\" > \"$(dirname \"$0\")/{file}\"")
-        }
-    }
-
-    fn spin() -> Vec<String> {
-        if cfg!(windows) {
-            vec![":spin".to_string(), "goto spin".to_string()]
-        } else {
-            vec!["while :; do :; done".to_string()]
-        }
-    }
-
-    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-        let until = Instant::now() + PATIENCE;
-        while Instant::now() < until {
-            if done() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("timed out waiting for {what}");
-    }
-
-    fn read_args(path: &Path) -> Option<Vec<String>> {
-        fs::read_to_string(path)
-            .ok()
-            .map(|text| text.split_whitespace().map(str::to_string).collect())
-    }
-
-    fn wait_args(path: &Path, expected: &[&str]) {
-        let expected: Vec<String> = expected.iter().map(|text| text.to_string()).collect();
-        wait_for(&format!("{} to say {expected:?}", path.display()), || {
-            read_args(path).is_some_and(|args| args == expected)
-        });
     }
 
     #[cfg(windows)]
