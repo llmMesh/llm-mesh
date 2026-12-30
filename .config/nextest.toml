@@ -1,0 +1,31 @@
+# For `cargo nextest run`, which is used on Linux. Everything runs unless a profile says otherwise.
+
+[profile.default]
+# Most of the time the tests with real nodes only wait, so many of them can run at once. The others compute,
+# and too many of those at once would starve the ones that wait. So there are three places for each core,
+# one for a test that waits and three for any other. 42 is for a machine with 14 cores.
+test-threads = 42
+
+[[profile.default.overrides]]
+filter = '''
+(package(mesh-net) and (test(/^node::tests::/) or binary(test_net)))
+or test(/^whole_machines::/) or binary(ask_answer)
+'''
+# First: the longest of all are among them.
+priority = 50
+threads-required = 1
+
+[[profile.default.overrides]]
+filter = 'all()'
+threads-required = 3
+
+# While working: `cargo nextest run --workspace --profile fast`. Without nextest: `cargo fast`, which leaves
+# out the same ones (`.cargo/config.toml`).
+[profile.fast]
+default-filter = '''
+not (
+  (package(mesh-net) and (test(/^node::tests::/) or binary(test_net)))
+  or test(/^whole_machines::/) or binary(ask_answer)
+  or test(/(^|::)slow::/)
+)
+'''

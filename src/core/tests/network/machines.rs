@@ -113,27 +113,32 @@ fn a_machine_that_is_lost_stays_and_one_that_left_does_not() {
     assert_eq!(rig.shown(), [("Anna".into(), MachineState::Connecting)]);
 }
 
-#[test]
-fn a_machine_that_says_nothing_more_is_not_responding() {
-    let a = network("A");
-    let rig = rig_in(&[&a]);
-    rig.list(vec![listing(&a, &[verified(1)])]);
-    rig.hear_old(1, says("Anna"), Duration::from_secs(40));
-    assert_eq!(rig.machine().state, MachineState::Ready);
-    // The end of the stream alone changes nothing: another is opened.
-    (rig.peers)(PeerNews::Silent { peer: peer(1) });
-    // Nothing more is sent to the core: the tick alone brings it.
-    wait(&rig.h, "Not responding", |s| {
-        s.network.machines[0].state == MachineState::NotResponding
-    });
-    let machine = rig.machine();
-    assert_eq!((machine.name.as_str(), machine.models), ("Anna", vec![]));
-    // A new direct connection is a new chance.
-    rig.list(vec![listing(&a, &[member(1, MemberState::Verified, Link::Relayed)])]);
-    rig.list(vec![listing(&a, &[verified(1)])]);
-    assert_eq!(rig.machine().state, MachineState::Connecting);
-    rig.hear(1, says("Anna"));
-    assert_eq!(rig.machine().state, MachineState::Ready);
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    #[test]
+    fn a_machine_that_says_nothing_more_is_not_responding() {
+        let a = network("A");
+        let rig = rig_in(&[&a]);
+        rig.list(vec![listing(&a, &[verified(1)])]);
+        rig.hear_old(1, says("Anna"), Duration::from_secs(40));
+        assert_eq!(rig.machine().state, MachineState::Ready);
+        // The end of the stream alone changes nothing: another is opened.
+        (rig.peers)(PeerNews::Silent { peer: peer(1) });
+        // Nothing more is sent to the core: the tick alone brings it.
+        wait(&rig.h, "Not responding", |s| {
+            s.network.machines[0].state == MachineState::NotResponding
+        });
+        let machine = rig.machine();
+        assert_eq!((machine.name.as_str(), machine.models), ("Anna", vec![]));
+        // A new direct connection is a new chance.
+        rig.list(vec![listing(&a, &[member(1, MemberState::Verified, Link::Relayed)])]);
+        rig.list(vec![listing(&a, &[verified(1)])]);
+        assert_eq!(rig.machine().state, MachineState::Connecting);
+        rig.hear(1, says("Anna"));
+        assert_eq!(rig.machine().state, MachineState::Ready);
+    }
 }
 
 #[test]

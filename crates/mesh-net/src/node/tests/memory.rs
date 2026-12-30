@@ -529,8 +529,11 @@ fn a_relay_that_has_moved_is_held_and_remembered_where_it_is_now() {
     let is_there = |addr: &Multiaddr| crate::addr::relay_in(addr) == Some(relay);
     for machine in &machines {
         wait_for_relays(machine.node());
-        let listeners = machine.node().listeners();
-        assert!(listeners.iter().any(is_there), "it is still asked first");
+        // It is still asked first. A place is in the status a moment before it is among the listeners. Were
+        // two others taken, this one would never come.
+        wait_until(machine.node(), secs(5), "a place at that relay", |_| {
+            machine.node().listeners().iter().any(is_there)
+        });
     }
     wait_met(&machines, FIND);
     // What each has announced, as the other knows it.
@@ -576,6 +579,9 @@ fn behind_one_relay(net: &TestNet, own: &Multiaddr, said: &[Multiaddr]) -> [Mach
             ..Memory::default()
         };
         machine.memory = memory.written();
+        // The dial there is on this machine. On a busy one it can take longer than the usual 3 s, after
+        // which others may dial the relay too.
+        machine.switches.relay_alone_for = Some(secs(60));
     }
     net.forget_announcements();
     machines

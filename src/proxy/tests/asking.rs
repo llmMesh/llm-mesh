@@ -777,18 +777,23 @@ impl Peers for Floods {
     }
 }
 
-/// All of the proxy runs on one thread.
-#[test]
-fn a_member_that_answers_without_end_does_not_keep_the_others_from_their_answers() {
-    let rig = Rig::with(ready(), LIMITS);
-    let (_members, link) = Members::with(Arc::new(Floods));
-    rig.members.set(vec![direct(1)]);
-    rig.proxy.link(Some(link));
-    for _ in 0..5 {
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    /// All of the proxy runs on one thread.
+    #[test]
+    fn a_member_that_answers_without_end_does_not_keep_the_others_from_their_answers() {
+        let rig = Rig::with(ready(), LIMITS);
+        let (_members, link) = Members::with(Arc::new(Floods));
+        rig.members.set(vec![direct(1)]);
+        rig.proxy.link(Some(link));
+        for _ in 0..5 {
+            assert!(is_served(rig.port));
+        }
+        rig.proxy.link(None);
         assert!(is_served(rig.port));
     }
-    rig.proxy.link(None);
-    assert!(is_served(rig.port));
 }
 
 // On a clock that jumps to the next thing that happens

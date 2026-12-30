@@ -1054,42 +1054,47 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_hostile_answer_takes_no_memory() {
-        let mut most = 0;
-        for (name, answer) in hostile(8 * 1024 * 1024) {
-            let (figures, peak) = peak_of(|| figures_of_answer(answer.as_bytes()));
-            assert_eq!(figures.map(|figures| figures.tokens), Some(9), "{name}");
-            most = most.max(peak);
-        }
-        assert!(most < 64 * 1024, "{most} bytes");
-    }
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
 
-    #[test]
-    fn a_hostile_event_takes_little_more_than_its_own_length() {
-        let mut most = 0;
-        for (name, data) in hostile(EVENT_LIMIT - 100) {
-            let event = format!("data: {data}\n\n");
-            let (figures, peak) = peak_of(|| {
-                let mut reader = StreamReader::new();
-                for _ in 0..2 {
-                    for piece in event.as_bytes().chunks(16 * 1024) {
-                        reader.feed(piece, Instant::now());
-                    }
-                }
-                reader.finish()
-            });
-            assert_eq!(figures.map(|figures| figures.tokens), Some(9), "{name}");
-            most = most.max(peak);
+        #[test]
+        fn a_hostile_answer_takes_no_memory() {
+            let mut most = 0;
+            for (name, answer) in hostile(8 * 1024 * 1024) {
+                let (figures, peak) = peak_of(|| figures_of_answer(answer.as_bytes()));
+                assert_eq!(figures.map(|figures| figures.tokens), Some(9), "{name}");
+                most = most.max(peak);
+            }
+            assert!(most < 64 * 1024, "{most} bytes");
         }
-        // An event of nothing but lines.
-        let lines = "data:\n".repeat(EVENT_LIMIT / 6 - 1) + "\n";
-        let mut reader = StreamReader::new();
-        let ((), peak) = peak_of(|| {
-            reader.feed(lines.as_bytes(), Instant::now());
-        });
-        assert!(!reader.gave_up);
-        assert!(most.max(peak) <= 3 * EVENT_LIMIT, "{most}, {peak} bytes");
+
+        #[test]
+        fn a_hostile_event_takes_little_more_than_its_own_length() {
+            let mut most = 0;
+            for (name, data) in hostile(EVENT_LIMIT - 100) {
+                let event = format!("data: {data}\n\n");
+                let (figures, peak) = peak_of(|| {
+                    let mut reader = StreamReader::new();
+                    for _ in 0..2 {
+                        for piece in event.as_bytes().chunks(16 * 1024) {
+                            reader.feed(piece, Instant::now());
+                        }
+                    }
+                    reader.finish()
+                });
+                assert_eq!(figures.map(|figures| figures.tokens), Some(9), "{name}");
+                most = most.max(peak);
+            }
+            // An event of nothing but lines.
+            let lines = "data:\n".repeat(EVENT_LIMIT / 6 - 1) + "\n";
+            let mut reader = StreamReader::new();
+            let ((), peak) = peak_of(|| {
+                reader.feed(lines.as_bytes(), Instant::now());
+            });
+            assert!(!reader.gave_up);
+            assert!(most.max(peak) <= 3 * EVENT_LIMIT, "{most}, {peak} bytes");
+        }
     }
 
     /// The most that one can still cost: names and texts with escapes are copied, one at a time,

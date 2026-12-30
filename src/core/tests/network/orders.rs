@@ -146,18 +146,24 @@ impl Copies {
     }
 }
 
-/// Whoever did the last thing to a network has it as it was wanted there, and no code is lost.
-#[test]
-fn the_last_word_on_a_network_counts_in_every_order() {
-    let longest = std::env::var("ORDERS_LENGTH").map_or(LENGTH, |length| length.parse().unwrap());
-    let networks = ["A", "B", "C"].map(network);
-    // At once, by their first step: each save waits for the disk.
-    std::thread::scope(|scope| {
-        for first in STEPS {
-            let networks = networks.clone();
-            scope.spawn(move || go_through(first, longest, networks));
-        }
-    });
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    /// Whoever did the last thing to a network has it as it was wanted there, and no code is lost.
+    #[test]
+    fn the_last_word_on_a_network_counts_in_every_order() {
+        let longest =
+            std::env::var("ORDERS_LENGTH").map_or(LENGTH, |length| length.parse().unwrap());
+        let networks = ["A", "B", "C"].map(network);
+        // At once, by their first step: each save waits for the disk.
+        std::thread::scope(|scope| {
+            for first in STEPS {
+                let networks = networks.clone();
+                scope.spawn(move || go_through(first, longest, networks));
+            }
+        });
+    }
 }
 
 /// All orders of up to `longest` steps that begin with `first`.

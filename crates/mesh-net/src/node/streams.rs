@@ -143,10 +143,13 @@ impl Streams {
     }
 
     /// Has the node do nothing until what this returns is dropped, as on a machine that hangs. Its
-    /// connections stay open.
+    /// connections stay open. Returns once it does nothing any more.
     pub fn freeze_node(&self) -> std::sync::mpsc::Sender<()> {
         let (go_on, until) = std::sync::mpsc::channel();
-        let _ = self.commands.send(Command::Freeze(until));
+        let (tell, frozen) = std::sync::mpsc::channel();
+        let _ = self.commands.send(Command::Freeze(tell, until));
+        // Fails if the node has ended, which does nothing either.
+        let _ = frozen.recv();
         go_on
     }
 }

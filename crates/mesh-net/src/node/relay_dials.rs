@@ -130,6 +130,7 @@ pub(super) fn new<T>(inner: T) -> (ThroughRelays<T>, RelayDials) {
         own: HashMap::new(),
         events: VecDeque::new(),
         changed: HashSet::new(),
+        alone_for: ALONE_FOR,
     };
     let messages = sender;
     (ThroughRelays { inner, messages }, dials)
@@ -301,6 +302,8 @@ pub(super) struct RelayDials {
     /// The relays at which somebody may begin now, or of which nothing may be left to know. Only
     /// these are looked at, for the swarm polls far more often than anything changes here.
     changed: HashSet<PeerId>,
+    /// [`ALONE_FOR`], but for some tests.
+    alone_for: Duration,
 }
 
 /// A dial to a relay to reserve there.
@@ -321,6 +324,12 @@ pub(super) enum Event {
 }
 
 impl RelayDials {
+    #[cfg(test)]
+    pub(super) fn with_alone_for(mut self, alone_for: Duration) -> Self {
+        self.alone_for = alone_for;
+        self
+    }
+
     /// `relay` is to be dialled at `addr` for a reservation. Returns the dial if it is to begin now. Else
     /// one to that relay is under way already, and [`Event::Begin`] gives this one unless that connects.
     pub(super) fn to_reserve(
@@ -336,7 +345,7 @@ impl RelayDials {
         } else {
             (None, Some(options))
         };
-        let until = now + ALONE_FOR;
+        let until = now + self.alone_for;
         self.own.insert(relay, Own { id, until, waits });
         (id, begins)
     }

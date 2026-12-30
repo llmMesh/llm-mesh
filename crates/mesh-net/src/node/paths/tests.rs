@@ -24,6 +24,7 @@ const OFF: TestSwitches = TestSwitches {
     dialler_is_late: false,
     idle: None,
     pings_every: None,
+    relay_alone_for: None,
 };
 const ALLOW_LOOPBACK: TestSwitches = TestSwitches {
     allow_loopback: true,

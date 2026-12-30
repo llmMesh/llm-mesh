@@ -1932,15 +1932,20 @@ fn calls_in_any_order() {
     any_order(6, 5_000, 3, &[Rare::ComesAndGoes]);
 }
 
-#[test]
-fn calls_in_any_order_with_many_peers() {
-    let ([verified, _, unproven], evicted) = any_order(300, 5_000, 4, &[]);
-    assert_eq!([verified, unproven], [64, 128], "both caps were reached");
-    assert!(evicted > 0, "somebody gave way");
-    let ([_, rejected, _], _) = any_order(300, 5_000, 0, &[]);
-    assert_eq!(rejected, 64, "the cap was reached");
-    any_order(300, 5_000, 4, &[Rare::Leaves]);
-    any_order(300, 5_000, 4, &[Rare::StartsOver]);
-    any_order(300, 5_000, 4, &[Rare::Remembered]);
-    any_order(300, 5_000, 4, &[Rare::ComesAndGoes]);
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    #[test]
+    fn calls_in_any_order_with_many_peers() {
+        let ([verified, _, unproven], evicted) = any_order(300, 5_000, 4, &[]);
+        assert_eq!([verified, unproven], [64, 128], "both caps were reached");
+        assert!(evicted > 0, "somebody gave way");
+        let ([_, rejected, _], _) = any_order(300, 5_000, 0, &[]);
+        assert_eq!(rejected, 64, "the cap was reached");
+        any_order(300, 5_000, 4, &[Rare::Leaves]);
+        any_order(300, 5_000, 4, &[Rare::StartsOver]);
+        any_order(300, 5_000, 4, &[Rare::Remembered]);
+        any_order(300, 5_000, 4, &[Rare::ComesAndGoes]);
+    }
 }

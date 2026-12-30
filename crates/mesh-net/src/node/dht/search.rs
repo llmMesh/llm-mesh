@@ -1571,17 +1571,22 @@ mod tests {
         }
     }
 
-    /// So that they are in its line too, and may be asked for it.
-    #[test]
-    fn nor_does_one_that_is_the_first_to_name_honest_servers() {
-        let peers = peers(3000);
-        // The nearest, those that the seeds name, and the last seeds.
-        for first in [0, 245, 1984] {
-            for there in [OPEN, "/ip4/6.6.6.6/tcp/1"] {
-                let of_honest = OfHonest::Names(there, first);
-                for (liars, seeds) in [(1, 1), (1, 5), (1, 18), (2, 5), (2, 18)] {
-                    for fails_after in [0, 5].map(Duration::from_millis) {
-                        found_beside_failing_ones(&peers, liars, fails_after, seeds, of_honest);
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        /// So that they are in its line too, and may be asked for it.
+        #[test]
+        fn nor_does_one_that_is_the_first_to_name_honest_servers() {
+            let peers = peers(3000);
+            // The nearest, those that the seeds name, and the last seeds.
+            for first in [0, 245, 1984] {
+                for there in [OPEN, "/ip4/6.6.6.6/tcp/1"] {
+                    let of_honest = OfHonest::Names(there, first);
+                    for (liars, seeds) in [(1, 1), (1, 5), (1, 18), (2, 5), (2, 18)] {
+                        for fails_after in [0, 5].map(Duration::from_millis) {
+                            found_beside_failing_ones(&peers, liars, fails_after, seeds, of_honest);
+                        }
                     }
                 }
             }

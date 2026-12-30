@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use super::*;
 use crate::proxy::tests::memory::peak_of;
 
+mod slow;
+
 const CHAT: &str = "/v1/chat/completions";
 const COMPLETIONS: &str = "/v1/completions";
 const RESPONSES: &str = "/v1/responses";
@@ -210,41 +212,6 @@ fn with_each_replaced(body: &Value, other: &Value, take: &mut dyn FnMut(Value)) 
         *body.pointer_mut(&place).unwrap() = other.clone();
         take(body);
     }
-}
-
-/// Whatever stands where something else belongs, nothing breaks, and what comes out is JSON that
-/// comes out the same if it is made anew once more.
-#[test]
-fn what_was_made_anew_stays_as_it_is() {
-    let others = [
-        json!(null), json!(true), json!(7), json!("a"), json!(""), json!([]), json!({}),
-        json!([null]), json!([[]]), json!([{}]), json!([7]), json!({"type": "a"}),
-        json!({"type": 7}), json!({"type": "function"}), json!({"type": "text"}),
-        json!([{"type": "namespace", "tools": [{"type": "tool_search"}]}]),
-        json!([{"type": "tool_addition", "tool": {"type": 7, "definition": {}}}]),
-        json!([{"type": "tool_removal", "tool": {"type": 7, "name": 7}}]),
-        json!([{"type": "search_result", "content": [{"type": "output_text"}]}]),
-        json!([{"type": "multi_agent_call", "action": 7}]), json!({"$id": 7, "id": "a"}),
-        json!("data:a;;base64,\n"), json!([{"type": "custom", "custom": 7}]),
-    ];
-    let (mut kept, mut refused) = (0, 0);
-    for ((path, body), other) in whole_requests().iter().flat_map(|request| {
-        others.iter().map(move |other| (request, other))
-    }) {
-        with_each_replaced(body, other, &mut |body| {
-            let Ok(made) = remade(path, body.to_string().as_bytes(), MODEL) else {
-                refused += 1;
-                return;
-            };
-            kept += 1;
-            assert!(serde_json::from_slice::<Value>(&made).unwrap().is_object());
-            // Only these are added: the model, `store` and one time `annotations`.
-            let added = r#""model":"qwen3:8b","store":false,"annotations":[],"#.len();
-            assert!(made.len() <= body.to_string().len() + added, "{path} {body}");
-            assert_eq!(remade(path, &made, MODEL), Ok(made), "{path} {body}");
-        });
-    }
-    assert!(kept > 1000 && refused > 1000, "{kept} {refused}");
 }
 
 #[test]
@@ -1247,20 +1214,18 @@ fn filled(unit: &str, bytes: usize) -> String {
     unit.repeat(bytes / unit.len())
 }
 
-fn numbered(count: usize) -> String {
-    (0..count).map(|at| format!(r#""{at:x}":1,"#)).collect::<String>() + r#""a_":1"#
-}
-
-#[test]
-fn sixteen_mib_take_little_more_than_twice_that() {
-    let long = filled("a \\\"b\\\"\\n", 16 * MIB - 100);
+/// Bodies of so many MiB. `annotated`: the length of those with annotations, and how many parts in them get
+/// longer.
+#[track_caller]
+fn all_measured(mib: usize, annotated: &[(usize, usize)]) {
+    let long = filled("a \\\"b\\\"\\n", mib * MIB - 100);
     measured("a long text", CHAT, &format!(r#"{{"messages":[{{"content":"{long}"}}]}}"#));
     let part = r#"{"type":"text","text":"a"}"#;
-    let parts = format!("{part},").repeat(600_000) + part;
+    let parts = format!("{part},").repeat(mib * 37_500) + part;
     measured("short parts", CHAT, &format!(r#"{{"messages":[{{"content":[{parts}]}}]}}"#));
-    let messages = r#"{"role":"a"},"#.repeat(1_000_000) + "{}";
-    measured("a million messages", CHAT, &format!(r#"{{"messages":[{messages}]}}"#));
-    let name = "a".repeat(16 * MIB - 100);
+    let messages = r#"{"role":"a"},"#.repeat(mib * 62_500) + "{}";
+    measured("many messages", CHAT, &format!(r#"{{"messages":[{messages}]}}"#));
+    let name = "a".repeat(mib * MIB - 100);
     for choice in [
         format!(r#""{name}""#), format!(r#"{{"type":"tool","name":"{name}"}}"#),
         format!(r#"{{"type":"function","function":{{"name":"{name}"}}}}"#),
@@ -1269,11 +1234,11 @@ fn sixteen_mib_take_little_more_than_twice_that() {
         measured("a long name of a tool", CHAT, &format!(r#"{{"tool_choice":{choice}}}"#));
     }
     // Each of these gets longer.
-    let part = r#"{"type":"output_text"},"#.repeat(600_000);
+    let part = r#"{"type":"output_text"},"#.repeat(mib * 37_500);
     let said = format!(r#"{{"input":[{{"role":"a","content":[{part}{{"type":"text"}}]}}]}}"#);
     measured("short answers", RESPONSES, &said);
     // As many as get longer, and then as many as hold a short one.
-    for (whole, longer) in [(MIB, 6_000), (16 * MIB, 36_000)] {
+    for &(whole, longer) in annotated {
         let longer = r#"{"type":"output_text"},"#.repeat(longer);
         for given in ["0", "null", "[]", r#"[{"url":"http:\/\/a"}]"#] {
             let part = format!(r#"{{"type":"output_text","annotations":{given}}},"#);
@@ -1283,9 +1248,19 @@ fn sixteen_mib_take_little_more_than_twice_that() {
             measured("answers with annotations", RESPONSES, &said);
         }
     }
-    let lines = filled(r"AAAA\n", 16 * MIB - 200);
+    let lines = filled(r"AAAA\n", mib * MIB - 200);
     let url = format!(r#"{{"type":"image_url","image_url":"data:a;b;base64,{lines}"}}"#);
     measured("lines", CHAT, &format!(r#"{{"messages":[{{"content":[{url}]}}]}}"#));
+}
+
+/// The same with the most that a member takes is in `slow`.
+#[test]
+fn one_mib_takes_little_more_than_twice_that() {
+    all_measured(1, &[(MIB, 6_000)]);
+}
+
+fn numbered(count: usize) -> String {
+    (0..count).map(|at| format!(r#""{at:x}":1,"#)).collect::<String>() + r#""a_":1"#
 }
 
 /// The rest of what could take long or much, for a look at the figures:
@@ -1336,20 +1311,6 @@ fn nothing_takes_long_or_much() {
         ("a deep body", CHAT, with_input(&"[".repeat(whole))),
     ] {
         measured(what, path, &body);
-    }
-}
-
-#[test]
-fn a_name_that_is_there_twice_is_found_among_very_many() {
-    let names = numbered(600_000);
-    for (last, is_twice) in [("0", true), ("927bf", true), ("927c0", false)] {
-        let input = format!(r#"{{{names},"{last}":2}}"#);
-        let body = with_input(&input);
-        if is_twice {
-            refused_text(MESSAGES, &body, last);
-        } else {
-            assert!(text_of(MESSAGES, &body).ends_with(&format!("{input}}}]}}]}}")));
-        }
     }
 }
 

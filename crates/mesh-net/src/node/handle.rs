@@ -36,7 +36,7 @@ pub(super) enum Command {
     Panic,
     /// Until the other end is dropped.
     #[cfg(any(test, feature = "test-net"))]
-    Freeze(std::sync::mpsc::Receiver<()>),
+    Freeze(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>),
     #[cfg(test)]
     Raw(super::tests::Raw),
 }

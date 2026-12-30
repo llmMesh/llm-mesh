@@ -791,11 +791,13 @@ fn default_options() {
         dialler_is_late,
         idle,
         pings_every,
+        relay_alone_for,
     } = options.test;
     assert!(!(allow_loopback || ipv4_only || relay_first || no_lan));
     assert!(!(relays_on_loopback || lan_on_loopback || no_quic || no_tcp));
     assert!(!dialler_is_late);
     assert_eq!((proves_after, idle, pings_every), (Duration::ZERO, None, None));
+    assert_eq!(relay_alone_for, None);
     let Shares { address, relay } = options.shares;
     assert_eq!((address.being_made, address.open), (8, 16));
     assert_eq!((relay.being_made, relay.open), (24, 48));
@@ -1219,6 +1221,7 @@ fn kademlia_stays_inside_discovery() {
             "node/dht/search.rs",
             "node/discovery.rs",
             "node/discovery/tests.rs",
+            "node/discovery/tests/slow.rs",
             "node/swarm.rs",
             "testnet.rs",
             "testnet/stranger.rs"

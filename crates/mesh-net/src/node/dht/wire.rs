@@ -994,17 +994,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stranger_s_long_entry_does_not_hide_a_friend_behind_it() {
-        // Copied, plain, and of a network of its own.
-        let own = seal(&[6; 32], &peer(3), AT, &addr(DIRECT)).unwrap();
-        for one in [sealed(2, DIRECT), addr(DIRECT).to_vec(), own.to_vec()] {
-            let long = announcer(3, &vec![one; 20_000]);
-            assert!(long.len() > 150_000);
-            let message = [long, announcer(2, &piled_up(2, 75))].concat();
-            let answer = sound(&message);
-            has_the_newest(&answer, 2, 75);
-            assert_eq!((answer.found.len(), answer.ignored), (1, 1));
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        #[test]
+        fn a_stranger_s_long_entry_does_not_hide_a_friend_behind_it() {
+            // Copied, plain, and of a network of its own.
+            let own = seal(&[6; 32], &peer(3), AT, &addr(DIRECT)).unwrap();
+            for one in [sealed(2, DIRECT), addr(DIRECT).to_vec(), own.to_vec()] {
+                let long = announcer(3, &vec![one; 20_000]);
+                assert!(long.len() > 150_000);
+                let message = [long, announcer(2, &piled_up(2, 75))].concat();
+                let answer = sound(&message);
+                has_the_newest(&answer, 2, 75);
+                assert_eq!((answer.found.len(), answer.ignored), (1, 1));
+            }
         }
     }
 

@@ -77,8 +77,15 @@ fn free_port(next: &AtomicU16) -> u16 {
     panic!("no port is free");
 }
 
-/// Over TCP and over QUIC.
-fn listen_somewhere() -> Vec<Multiaddr> {
+/// Where a server is to listen.
+enum Place {
+    /// Over TCP and over QUIC, at a port that nobody has.
+    Somewhere,
+    At(Vec<Multiaddr>),
+}
+
+/// Over TCP and over QUIC. Another program may take the port before this one does.
+fn somewhere() -> Vec<Multiaddr> {
     let port = free_port(&NEXT_PORT);
     let listen = [
         format!("/ip4/127.0.0.1/tcp/{port}"),
@@ -120,6 +127,8 @@ impl Outsider {
 }
 
 struct Server {
+    /// Keeps other programs away from the port of a server without QUIC: over TCP two could share it.
+    _port: Option<UdpSocket>,
     keypair: Keypair,
     /// One TCP and mostly one QUIC address. The same ones after a restart.
     addrs: Vec<Multiaddr>,
@@ -207,8 +216,17 @@ impl TestNet {
     pub(crate) fn start_clinging_on_tcp(servers: usize) -> Self {
         let mut net = Self::start_as(Vec::new());
         for _ in 0..servers {
-            let listen = format!("/ip4/127.0.0.1/tcp/{}", free_port(&NEXT_PORT));
-            net.add_at(vec![listen.parse().unwrap()], Manner::Clings, Vec::new());
+            let (port, kept) = loop {
+                let port = free_port(&NEXT_PORT);
+                if let Ok(kept) = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)) {
+                    break (port, kept);
+                }
+            };
+            let listen = format!("/ip4/127.0.0.1/tcp/{port}").parse().unwrap();
+            let keypair = Keypair::generate_ed25519();
+            let place = Place::At(vec![listen]);
+            net.add_as(keypair, place, Manner::Clings, None, Vec::new());
+            net.servers.last_mut().expect("it was added")._port = Some(kept);
         }
         net
     }
@@ -288,7 +306,7 @@ impl TestNet {
         for liar in servers {
             net.add_as(
                 liar,
-                listen_somewhere(),
+                Place::Somewhere,
                 Manner::Relays,
                 circle.clone(),
                 Vec::new(),
@@ -298,7 +316,7 @@ impl TestNet {
         let record = kad::ProviderRecord::new(key, peer, addrs);
         net.add_as(
             honest,
-            listen_somewhere(),
+            Place::Somewhere,
             Manner::Relays,
             None,
             vec![record],
@@ -307,17 +325,14 @@ impl TestNet {
     }
 
     fn add(&mut self, manner: Manner, lies: Lies) {
-        self.add_at(listen_somewhere(), manner, lies);
-    }
-
-    fn add_at(&mut self, listen: Vec<Multiaddr>, manner: Manner, lies: Lies) {
-        self.add_as(Keypair::generate_ed25519(), listen, manner, None, lies);
+        let keypair = Keypair::generate_ed25519();
+        self.add_as(keypair, Place::Somewhere, manner, None, lies);
     }
 
     fn add_as(
         &mut self,
         keypair: Keypair,
-        listen: Vec<Multiaddr>,
+        place: Place,
         manner: Manner,
         circle: Circle,
         lies: Lies,
@@ -326,12 +341,13 @@ impl TestNet {
             &keypair,
             manner,
             circle.clone(),
-            listen,
+            place,
             self.bootstrap(),
             lies,
             self.heard.clone(),
         );
         self.servers.push(Server {
+            _port: None,
             keypair,
             addrs,
             manner,
@@ -390,7 +406,7 @@ impl TestNet {
             &server.keypair,
             server.manner,
             server.circle.clone(),
-            server.addrs.clone(),
+            Place::At(server.addrs.clone()),
             peers,
             Vec::new(),
             self.heard.clone(),
@@ -521,12 +537,12 @@ pub(crate) fn next_before(node: &Handle, deadline: Instant, after: u64, what: &s
 }
 
 /// Runs a server on its own thread. Returns once it listens, with the addresses it listens on in
-/// the order of `listen`.
+/// the order in which `place` has them.
 fn serve(
     keypair: &Keypair,
     manner: Manner,
     circle: Circle,
-    listen: Vec<Multiaddr>,
+    place: Place,
     peers: Vec<Multiaddr>,
     lies: Lies,
     heard: Heard,
@@ -560,7 +576,7 @@ fn serve(
                         let store = swarm.behaviour_mut().kad.store_mut();
                         store.add_provider(lie).unwrap();
                     }
-                    ready.send(bind(&mut swarm, listen).await).unwrap();
+                    ready.send(settle(&mut swarm, place).await).unwrap();
                     for peer in peers {
                         // Refused when a dial to the same peer is under way, which is fine.
                         let _ = swarm.dial(peer);
@@ -667,19 +683,59 @@ fn build(
         .build()
 }
 
-async fn bind(swarm: &mut Swarm<Behaviour>, listen: Vec<Multiaddr>) -> Vec<Multiaddr> {
-    let mut addrs = Vec::new();
-    for addr in listen {
+/// Has the server listen at `place`, and gives its addresses.
+async fn settle(swarm: &mut Swarm<Behaviour>, place: Place) -> Vec<Multiaddr> {
+    let bound = match place {
         // After a restart, the system may take a moment to give the port back, and another program may
         // have it for a moment, to see whether it is free.
-        let give_up = Instant::now() + Duration::from_secs(10);
+        Place::At(listen) => bind(swarm, listen, Duration::from_secs(10)).await,
+        Place::Somewhere => {
+            let mut bound = bind(swarm, somewhere(), Duration::ZERO).await;
+            for _ in 0..20 {
+                if bound.is_ok() {
+                    break;
+                }
+                bound = bind(swarm, somewhere(), Duration::ZERO).await;
+            }
+            bound
+        }
+    };
+    let addrs = bound.unwrap_or_else(|error| panic!("{error}"));
+    for addr in &addrs {
+        // A relay answers a reservation with its external addresses.
+        swarm.add_external_address(addr.clone());
+    }
+    addrs
+}
+
+/// Listens on all of `listen`, or on none if one of them is taken for longer than `patience`.
+async fn bind(
+    swarm: &mut Swarm<Behaviour>,
+    listen: Vec<Multiaddr>,
+    patience: Duration,
+) -> Result<Vec<Multiaddr>, String> {
+    let mut listeners = Vec::new();
+    let mut addrs = Vec::new();
+    for addr in listen {
+        let give_up = Instant::now() + patience;
         let listener = loop {
             match swarm.listen_on(addr.clone()) {
                 Ok(listener) => break listener,
-                Err(error) if Instant::now() > give_up => panic!("cannot use {addr}: {error}"),
+                Err(error) if Instant::now() >= give_up => {
+                    for listener in listeners {
+                        swarm.remove_listener(listener);
+                        let is_it = |event: &_| {
+                            matches!(event, SwarmEvent::ListenerClosed { listener_id, .. }
+                                if *listener_id == listener)
+                        };
+                        while !is_it(&swarm.select_next_some().await) {}
+                    }
+                    return Err(format!("cannot use {addr}: {error}"));
+                }
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
         };
+        listeners.push(listener);
         let addr = loop {
             if let SwarmEvent::NewListenAddr {
                 listener_id,
@@ -690,11 +746,9 @@ async fn bind(swarm: &mut Swarm<Behaviour>, listen: Vec<Multiaddr>) -> Vec<Multi
                 break address;
             }
         };
-        // A relay answers a reservation with its external addresses.
-        swarm.add_external_address(addr.clone());
         addrs.push(addr);
     }
-    addrs
+    Ok(addrs)
 }
 
 /// Once asked to, holds up the thread, which runs everything the server has, until it is to stop.
@@ -859,5 +913,30 @@ mod tests {
         let ports: Vec<_> = (0..3).map(|_| free_port(&next)).collect();
         assert!(ports.iter().all(|port| PORTS.contains(port)), "{ports:?}");
         assert!(ports[2] < PORTS.start + 1000, "{ports:?}");
+    }
+
+    /// Over TCP the library would share the port with whoever has it, so that alone shows nothing.
+    #[tokio::test]
+    async fn a_port_that_is_lost_to_somebody_else_is_given_up_whole() {
+        let port = free_port(&NEXT_PORT);
+        let _taken = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let listen = [
+            format!("/ip4/127.0.0.1/tcp/{port}"),
+            format!("/ip4/127.0.0.1/udp/{port}/quic-v1"),
+        ];
+        let listen = listen.map(|text| text.parse().unwrap()).to_vec();
+        let mut swarm = build(
+            Keypair::generate_ed25519(),
+            Manner::Relays,
+            false,
+            0,
+            Heard::nothing(),
+        );
+        let bound = bind(&mut swarm, listen, Duration::ZERO).await;
+        assert!(bound.is_err(), "{bound:?}");
+        assert_eq!(swarm.listeners().count(), 0);
+        // It finds another one.
+        let addrs = settle(&mut swarm, Place::Somewhere).await;
+        assert_eq!(addrs.len(), 2);
     }
 }

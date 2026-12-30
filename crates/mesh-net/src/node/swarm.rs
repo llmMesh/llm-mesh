@@ -90,6 +90,11 @@ impl Behaviour {
         let punch = Punch::new(me);
         #[cfg(test)]
         let punch = punch.with_late_dialler(switches.dialler_is_late);
+        #[cfg(test)]
+        let relay_dials = match switches.relay_alone_for {
+            Some(alone_for) => relay_dials.with_alone_for(alone_for),
+            None => relay_dials,
+        };
         let ping_every = PING_EVERY;
         #[cfg(test)]
         let ping_every = switches.pings_every.unwrap_or(ping_every);

@@ -1,3 +1,11 @@
 # The C++ runtime goes into the programs: a new Windows does not have it.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+[alias]
+# While working: without the tests with real nodes, which mostly wait, and without those in modules named `slow`.
+# `cargo test --workspace` runs everything. With nextest: its profile `fast` (`.config/nextest.toml`).
+fast = [
+    "test", "--workspace", "--lib", "--bins", "--",
+    "--skip", "node::tests::", "--skip", "whole_machines::", "--skip", "slow::",
+]

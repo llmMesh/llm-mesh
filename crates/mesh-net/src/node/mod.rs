@@ -149,6 +149,10 @@ pub struct TestSwitches {
     /// How often every connection is pinged, if not as often as usual.
     #[cfg(test)]
     pub(crate) pings_every: Option<Duration>,
+    /// For how long a relay at which this node is to reserve is dialled by one alone, if not as long as
+    /// usual.
+    #[cfg(test)]
+    pub(crate) relay_alone_for: Option<Duration>,
 }
 
 impl TestSwitches {
@@ -484,7 +488,10 @@ impl<'a> Node<'a> {
                     Some(Command::Panic) => panic!("asked to, by a test"),
                     // Holds up the thread, which runs everything the node has.
                     #[cfg(any(test, feature = "test-net"))]
-                    Some(Command::Freeze(until)) => drop(until.recv()),
+                    Some(Command::Freeze(frozen, until)) => {
+                        let _ = frozen.send(());
+                        let _ = until.recv();
+                    }
                     #[cfg(test)]
                     Some(Command::Raw(raw)) => self.on_raw(raw, Instant::now()),
                 },

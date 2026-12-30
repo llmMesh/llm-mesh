@@ -704,35 +704,40 @@ fn a_long_model_name_is_cut_and_has_its_tooltip(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds(TOOLTIP).is_some(), "no tooltip with the whole name");
 }
 
-#[gpui::test]
-fn two_hundred_rows_are_all_reachable_by_scrolling(cx: &mut TestAppContext) {
-    let rows = (0..200).rev().map(|id| request(id, RequestState::Done)).collect();
-    let (_app, cx) = activity_page(with_requests(rows), cx);
-    let page = cx.debug_bounds("page").unwrap();
-    let title = cx.debug_bounds("nav-Activity").unwrap();
-    let top = cx.debug_bounds("tile-Queued").unwrap();
-    assert!(inside(top, page), "the page does not open at its top");
-    assert!(cx.debug_bounds("request-0").unwrap().top() > page.bottom());
-    let mut seen = std::collections::BTreeSet::new();
-    let ids: Vec<&'static str> =
-        (0..200).map(|id| &*Box::leak(format!("request-{id}").into_boxed_str())).collect();
-    for _ in 0..100 {
-        for (id, selector) in ids.iter().enumerate() {
-            if cx.debug_bounds(selector).is_some_and(|row| inside(row, page)) {
-                seen.insert(id);
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    #[gpui::test]
+    fn two_hundred_rows_are_all_reachable_by_scrolling(cx: &mut TestAppContext) {
+        let rows = (0..200).rev().map(|id| request(id, RequestState::Done)).collect();
+        let (_app, cx) = activity_page(with_requests(rows), cx);
+        let page = cx.debug_bounds("page").unwrap();
+        let title = cx.debug_bounds("nav-Activity").unwrap();
+        let top = cx.debug_bounds("tile-Queued").unwrap();
+        assert!(inside(top, page), "the page does not open at its top");
+        assert!(cx.debug_bounds("request-0").unwrap().top() > page.bottom());
+        let mut seen = std::collections::BTreeSet::new();
+        let ids: Vec<&'static str> =
+            (0..200).map(|id| &*Box::leak(format!("request-{id}").into_boxed_str())).collect();
+        for _ in 0..100 {
+            for (id, selector) in ids.iter().enumerate() {
+                if cx.debug_bounds(selector).is_some_and(|row| inside(row, page)) {
+                    seen.insert(id);
+                }
             }
+            cx.simulate_event(ScrollEvent {
+                position: page.center(),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-200.0))),
+                ..Default::default()
+            });
         }
-        cx.simulate_event(ScrollEvent {
-            position: page.center(),
-            delta: ScrollDelta::Pixels(point(px(0.0), px(-200.0))),
-            ..Default::default()
-        });
+        assert_eq!(seen.len(), 200, "rows never in view");
+        assert!(inside(cx.debug_bounds("request-0").unwrap(), page), "the end is not the last row");
+        assert_eq!(cx.debug_bounds("nav-Activity").unwrap(), title);
+        press("ctrl-1 ctrl-3", cx);
+        assert_eq!(cx.debug_bounds("tile-Queued").unwrap(), top, "it opens where it was left");
     }
-    assert_eq!(seen.len(), 200, "rows never in view");
-    assert!(inside(cx.debug_bounds("request-0").unwrap(), page), "the end is not the last row");
-    assert_eq!(cx.debug_bounds("nav-Activity").unwrap(), title);
-    press("ctrl-1 ctrl-3", cx);
-    assert_eq!(cx.debug_bounds("tile-Queued").unwrap(), top, "it opens where it was left");
 }
 
 #[gpui::test]

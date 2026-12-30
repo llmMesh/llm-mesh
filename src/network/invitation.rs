@@ -485,26 +485,33 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn whatever_is_pasted_is_dealt_with_at_once() {
-        let many = 50_000;
-        for text in ["\"", ":", " ", "\n", "’", "a", "\u{202E}", "é:", " \"", "0400-", "+", "+0", "04"] {
-            // Each has its own time: a slow machine needs a few seconds for one that could be a code,
-            // and a time that grows with the square of the length takes far longer.
-            let start = Instant::now();
-            let of = text;
-            let text = text.repeat(many);
-            let (name, code, _) = split(&text);
-            assert!(name.is_none_or(|name| network_name(&name) == Ok(name)));
-            assert!(code.len() <= text.len());
-            let _ = network_name(&text);
-            let around = format!("a{text}:{text}a");
-            split(&around);
-            split(&format!("a: {CODE} +{text}"));
-            split(&format!("a: {CODE} {text}"));
-            let _ = network_name(&around);
-            let took = start.elapsed();
-            assert!(took < Duration::from_secs(20), "{took:?} for {of:?}");
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        #[test]
+        fn whatever_is_pasted_is_dealt_with_at_once() {
+            let many = 50_000;
+            for text in
+                ["\"", ":", " ", "\n", "’", "a", "\u{202E}", "é:", " \"", "0400-", "+", "+0", "04"]
+            {
+                // Each has its own time: a slow machine needs a few seconds for one that could be a
+                // code, and a time that grows with the square of the length takes far longer.
+                let start = Instant::now();
+                let of = text;
+                let text = text.repeat(many);
+                let (name, code, _) = split(&text);
+                assert!(name.is_none_or(|name| network_name(&name) == Ok(name)));
+                assert!(code.len() <= text.len());
+                let _ = network_name(&text);
+                let around = format!("a{text}:{text}a");
+                split(&around);
+                split(&format!("a: {CODE} +{text}"));
+                split(&format!("a: {CODE} {text}"));
+                let _ = network_name(&around);
+                let took = start.elapsed();
+                assert!(took < Duration::from_secs(20), "{took:?} for {of:?}");
+            }
         }
     }
 
