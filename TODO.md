@@ -10,7 +10,9 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [x] Settings shows the folder, its warning, the fallback reason when there is one and *Open folder*. The app
       puts `KEEP PRIVATE.txt` in a folder it makes beside itself.
 - [x] `Restart` passes a chosen `--config-dir` on to the new program and to the old one when it is brought back.
-- [ ] Seen for real on Windows and on Linux with the window.
+- [x] Run for real on Windows 10, a debug build (2026-12-30): `config` made beside the program and closed to others, *Open folder*,
+      `--config-dir` with a new folder, and with one that cannot be used.
+- [ ] Seen for real on Linux with the window; and on either system the fallback, and an update that passes `--config-dir` on.
 - [ ] The notes of the next release must say that the app starts anew after this update, without its networks: to keep
       them, close the app and copy the content of the old folder into `config`.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.

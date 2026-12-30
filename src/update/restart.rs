@@ -857,7 +857,8 @@ mod tests {
             &[log_args("new.txt"), exit(0)],
             &[log_args("old.txt"), exit(0)],
         );
-        let chosen = temp.path().join("chosen");
+        // Not in the temporary folder: with a `~` in its path, as in `RUNNER~1`, the script would log it in quotes.
+        let chosen = PathBuf::from("D:/chosen");
         Restart {
             place: setup.place.clone(),
             from: v("0.2.0"),
