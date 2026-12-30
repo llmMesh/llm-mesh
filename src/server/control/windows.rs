@@ -28,7 +28,7 @@ use super::{
     Answer, NotSent, READ_WAIT, Reply, Request, Said, parse_reply, parse_request, reply_line,
     request_line, take_line,
 };
-use crate::server::rights;
+use crate::rights;
 
 /// Where the pipe's name is, in the settings folder.
 const CONTROL_FILE: &str = "control.json";

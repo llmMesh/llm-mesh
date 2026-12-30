@@ -29,7 +29,8 @@ use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
-use super::super::{folder, rights};
+use crate::rights;
+use crate::settings_folder as folder;
 use super::service_error;
 use crate::instance;
 

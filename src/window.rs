@@ -1,6 +1,7 @@
 //! The window's program.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,15 +9,17 @@ use crate::config::{self, Config};
 use crate::core::state::{HasStarted, RestartCell};
 use crate::instance::{self, Start};
 use crate::machine::{self, Outside, StartUpdate};
-use crate::{clock, core, network, ui, update};
+use crate::settings_folder::{self, WindowFolder};
+use crate::{app_name, clock, core, network, ui, update};
 
 /// How long a copy that is closing may take: it stops its endpoint and its node.
 const CLOSING_WITHIN: Duration = Duration::from_secs(10);
 
 /// Runs the app with its window.
 pub fn run() {
+    let args: Vec<_> = std::env::args_os().collect();
     // Before everything else: a self-check reads and makes nothing.
-    let after = match update::restart::asked(std::env::args_os()) {
+    let after = match update::restart::asked(args.iter().cloned()) {
         update::restart::Asked::SelfCheck => {
             let mut out = std::io::stdout();
             let _ = writeln!(out, "{}", update::Version::running());
@@ -25,7 +28,30 @@ pub fn run() {
         }
         update::restart::Asked::Run(after) => after,
     };
-    let config_dir = config::config_dir();
+    let asked = match settings_folder::with_config_dir(args.into_iter().skip(1)) {
+        Ok((asked, _)) => asked,
+        Err(wrong) => {
+            return stop_with(wrong);
+        }
+    };
+    let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("llm_mesh"));
+    let WindowFolder { dir: config_dir, fallback, option } = match settings_folder::for_window(
+        asked,
+        std::env::var_os(app_name::CONFIG_DIR_ENV),
+        &program,
+        config::per_user_dir,
+    ) {
+        Ok(folder) => folder,
+        Err(why) => {
+            return stop_with(&why);
+        }
+    };
+    if let Some(why) = &fallback {
+        eprintln!(
+            "llm_mesh: cannot use the folder beside the program, using {}: {why}",
+            config_dir.display()
+        );
+    }
     // Kept until the window and the core are gone: the next copy then finds the port and the
     // networks free.
     let instance = match instance::start(
@@ -62,6 +88,8 @@ pub fn run() {
     let requests = instance.as_ref().map(|instance| instance.listen());
     let outside = Outside {
         config_dir,
+        settings_fallback: fallback,
+        restart_config_dir: option,
         defaults: Config::defaults(),
         engine_ports: machine::USUAL_PORTS.into(),
         start_node: Box::new(network::life::on_public_net),
@@ -99,9 +127,23 @@ pub fn run() {
     }
 }
 
+/// Says why the app cannot run, in stderr and a box or notification, and ends.
+fn stop_with(why: &str) {
+    eprintln!("llm_mesh: {why}");
+    #[cfg(windows)]
+    say_box(why);
+    #[cfg(target_os = "linux")]
+    ui::settings_problem(why.to_owned());
+}
+
 /// Says that a server has the settings folder, in a message box.
 #[cfg(windows)]
 fn say_server_runs() {
+    say_box(instance::SERVER_IN_USE);
+}
+
+#[cfg(windows)]
+fn say_box(text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MB_ICONINFORMATION, MB_OK, MessageBoxW,
     };
@@ -109,7 +151,7 @@ fn say_server_runs() {
     let wide = |text: &str| -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     };
-    let text = wide(instance::SERVER_IN_USE);
+    let text = wide(text);
     let caption = wide(crate::app_name::DISPLAY);
     // SAFETY: both strings are NUL-terminated and live until the call returns; no window owner is
     // given, so the box is not tied to one.

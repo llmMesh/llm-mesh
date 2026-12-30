@@ -13,6 +13,23 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [x] Engine gets its own id, member gets its own name in header and body; tests for the name
       table, routing choices and proxy names; `routing.md` and PLAN row updated.
 
+## Settings folder beside the program (GitHub issue #3)
+
+- [x] The app with a window takes `--config-dir PATH`, else `LLM_MESH_CONFIG_DIR`, else `config` beside the
+      program's real place, prepared private as the server does. The per-user folder is the fallback only when
+      the default folder cannot be used; a chosen folder that cannot be used stops the app with the reason.
+- [x] Settings shows the folder, its warning, the fallback reason when there is one and *Open folder*. The app
+      puts `KEEP PRIVATE.txt` in a folder it makes beside itself.
+- [x] `Restart` passes a chosen `--config-dir` on to the new program and to the old one when it is brought back.
+- [x] Run for real on Windows 10, a debug build (2026-12-30): `config` made beside the program and closed to others, *Open folder*,
+      `--config-dir` with a new folder, and with one that cannot be used.
+- [x] Seen for real on Ubuntu 26.10, GNOME on Wayland, a release build (2026-12-30): the same, with `--config-dir` in `/etc`; the
+      notification for a folder that cannot be used; and the fallback, with its reason in Settings.
+- [ ] Never seen: the fallback on Windows, and an update that passes `--config-dir` on.
+- [ ] The notes of the next release must say that the app starts anew after this update, without its networks: to keep
+      them, close the app and copy the content of the old folder into `config`.
+- [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
+
 ## Done — UI remake design
 
 - [x] Settle the visual style: sidebar dashboard, Paper.
@@ -74,7 +91,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         address for one of the node, when it had the same number at the other protocol (2026-12-29)
   - [ ] that same test failed once more after its repair, when the whole suite ran in many parts at once: a stranger
         had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
-        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
+        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak.
+        Once more on 2026-12-30, on Windows at GitHub (`no_server_and_no_stranger_is_told_an_address_of_this_machine`)
   - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
         2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18.
         Again on 2026-12-30, whole suite in parts; alone 8 of 8. The cause was not looked for
@@ -160,8 +178,10 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [x] Task 10: seen for real on Windows, with the window, and once against the real GitHub: `reports/Update checks.md`.
   - [x] An update to a published release: a copy that called itself 0.1.9 installed the real 0.2.0 from GitHub on Windows 10,
         and Windows did not warn: `reports/Update checks.md`.
-  - [ ] The first update that also starts from a published release, 0.2.0 to the next, and one on Windows 11. Raise the
-        version in `Cargo.toml` before the tag; the workflow refuses another one.
+  - [x] 0.4.0 is published on 2026-12-30; all four downloads were checked. The published 0.3.0 server updated itself
+        to it on Windows 10 and Linux, and the owner updated the app with a window to 0.4.0 with its *Update* button
+        and it went well. The first update that starts from a published release is done.
+  - [ ] One update on Windows 11. Raise the version in `Cargo.toml` before the tag; the workflow refuses another one.
   - [x] The picture of Settings (`site/src/assets/settings.png`), taken again with *Look for new versions*, and once more without the
         switch for busy machines (2026-12-30).
   - [x] 0.2.0 is published (2026-12-29), for Windows and Linux, with the notes of `docs/releases/0.2.0.md`. Both downloads were

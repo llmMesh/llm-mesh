@@ -201,7 +201,7 @@ fn service_main(_arguments: Vec<std::ffi::OsString>) {
     }
     let program = hand_over::program_path();
     let place = Place::of(program);
-    let dir = super::folder::of(asked.config_dir.clone(), place.program());
+    let dir = crate::settings_folder::of(asked.config_dir.clone(), place.program());
     let capture = log::Capture::start(&dir, log::LIMIT);
     let progress = Progress::start(status_handle, stop.clone(), PROGRESS_EVERY);
     let ended = super::run::run_as_service(asked.config_dir, &place, stop, asked.user);

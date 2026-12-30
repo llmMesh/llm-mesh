@@ -40,7 +40,7 @@ use engines::Engines;
 use network::Networks;
 use state::{
     Command, EndpointState, HasStarted, Notice, RestartCell, Settings, SettingsError, SettingsField,
-    Snapshot, TimeOfDay, port_sentence,
+    SettingsFolder, Snapshot, TimeOfDay, port_sentence,
 };
 use updates::{Times, UpdateSetup, Updates};
 
@@ -48,6 +48,8 @@ const MIN_PORT: u16 = 1024;
 
 pub struct CoreDeps {
     pub config_path: PathBuf,
+    /// Where the settings are kept, and why not beside the program when they are not.
+    pub settings_folder: SettingsFolder,
     /// `None` = first run.
     pub config: Option<Config>,
     /// Where an unusable config file was moved to at launch.
@@ -92,6 +94,8 @@ pub struct CoreDeps {
     pub has_started: HasStarted,
     /// How this copy came to run after an update.
     pub after: Option<After>,
+    /// The `--config-dir` given, to pass on to the next program after an update.
+    pub restart_config_dir: Option<PathBuf>,
     /// The times of the update checks, the wait for answers and the removal of the old program.
     pub update_times: Times,
 }
@@ -435,6 +439,7 @@ impl Drop for CoreHandle {
 
 struct Core {
     config_path: PathBuf,
+    settings_folder: SettingsFolder,
     config_set_aside: Option<PathBuf>,
     /// The last write of the config file failed.
     save_failed: bool,
@@ -513,6 +518,7 @@ impl Core {
             look_for_updates: config.look_for_updates,
             failed_update: config.failed_update.clone(),
             after: deps.after,
+            restart_config_dir: deps.restart_config_dir,
             times: deps.update_times,
             now,
         });
@@ -528,6 +534,7 @@ impl Core {
             settings: settings_of(&config),
             settings_error: None,
             rejected_saves: 0,
+            settings_folder: deps.settings_folder.clone(),
             notices: notices(None, &deps.config_set_aside)
                 .chain(engines.notices())
                 .chain(networks.notices())
@@ -539,6 +546,7 @@ impl Core {
         let _ = snapshots.unbounded_send(first.clone());
         Self {
             config_path: deps.config_path,
+            settings_folder: deps.settings_folder,
             config_set_aside: deps.config_set_aside,
             save_failed: false,
             saved_config,
@@ -885,6 +893,7 @@ impl Core {
             settings: settings_of(&self.config),
             settings_error: self.settings_error.clone(),
             rejected_saves: self.rejected_saves,
+            settings_folder: self.settings_folder.clone(),
             notices: notices(
                 self.save_failed.then_some(&self.config_path),
                 &self.config_set_aside,

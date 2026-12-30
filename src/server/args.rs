@@ -101,8 +101,6 @@ const UNKNOWN_ARGUMENT: &str = "Unknown argument. Run `llm-mesh-server help` for
 const NOT_TEXT: &str = "An argument is not text that can be shown.";
 const BAD_PORT: &str = "The port must be between 1024 and 65535.";
 const BAD_SWITCH: &str = "A switch is set to on or off.";
-const CONFIG_DIR_TWICE: &str = "--config-dir is given more than once.";
-const CONFIG_DIR_MISSING: &str = "--config-dir needs a folder.";
 
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Asked, Wrong> {
     let args: Vec<OsString> = args.collect();
@@ -111,7 +109,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Asked, Wrong> {
     }) {
         return Err(if is_join(&args) { JOIN_ARGUMENT } else { INVITATION_ELSEWHERE });
     }
-    let (config_dir, args) = with_config_dir(args.into_iter())?;
+    let (config_dir, args) = crate::settings_folder::with_config_dir(args.into_iter())?;
     let what = parse_what(&args)?;
     Ok(Asked { config_dir, what })
 }
@@ -137,26 +135,6 @@ fn is_join(args: &[OsString]) -> bool {
         (first.and_then(|arg| arg.to_str()), second.and_then(|arg| arg.to_str())),
         (Some("network"), Some("join"))
     )
-}
-
-/// Takes `--config-dir PATH` out of the arguments, wherever it stands.
-fn with_config_dir(
-    args: impl Iterator<Item = OsString>,
-) -> Result<(Option<PathBuf>, Vec<OsString>), Wrong> {
-    let mut config_dir = None;
-    let mut rest = Vec::new();
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        if arg.to_str() == Some("--config-dir") {
-            let path = args.next().ok_or(CONFIG_DIR_MISSING)?;
-            if config_dir.replace(PathBuf::from(path)).is_some() {
-                return Err(CONFIG_DIR_TWICE);
-            }
-        } else {
-            rest.push(arg);
-        }
-    }
-    Ok((config_dir, rest))
 }
 
 fn parse_what(args: &[OsString]) -> Result<What, Wrong> {

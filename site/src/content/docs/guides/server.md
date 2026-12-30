@@ -9,7 +9,7 @@ It is for 64-bit Linux and Windows, x86-64. The examples use port 4010; use your
 
 ## Commands
 
-`--config-dir PATH` goes with every command, before or after it. Without it, the settings are in `config` beside the program.
+`--config-dir PATH` goes with every command, before or after it. Without it, the settings are in `config` beside the program. The app with a window keeps its settings in `config` beside itself too, so unpacked in one folder the app and the server share that folder.
 
 ```text
 llm-mesh-server [run]                     runs in the foreground; Ctrl+C stops it
@@ -137,7 +137,7 @@ sudo -u llm-mesh /opt/llm-mesh/llm-mesh-server status --config-dir /etc/llm-mesh
 
 The Windows zip is `llm-mesh-server-v<version>-windows-x64.zip`, with `<version>` as in the release tag, including its leading `v`. Unpack it into a folder of its own, for example `C:\llm-mesh`. The zip holds only `llm-mesh-server.exe` and `licenses.txt`, at the top.
 
-The folder must hold only the server's files and its `config` folder: the program, its update leftovers (`llm-mesh-server.new.exe`, `llm-mesh-server.old.exe`, `llm-mesh-server.failed.exe`), `licenses.txt`, `README*`, `llm-mesh-server-v*` and `config`. `service install` refuses a folder that holds anything else and says so.
+The folder must hold only the server's files and its `config` folder: the program, its update leftovers (`llm-mesh-server.new.exe`, `llm-mesh-server.old.exe`, `llm-mesh-server.failed.exe`), `licenses.txt`, `README*`, `llm-mesh-server-v*` and `config`. `service install` refuses a folder that holds anything else and says so, so the app with a window is unpacked elsewhere.
 
 To try it in a console, run `llm-mesh-server.exe run` in that folder.
 
@@ -287,7 +287,7 @@ To update or go back by hand, stop the server, download the release you want, re
 
 ## Where things are
 
-The settings folder is `config` beside the program's real place (links followed), unless `--config-dir PATH` or `LLM_MESH_CONFIG_DIR` names another. On Linux a folder the server makes has mode 0700. On Windows a folder the server makes is closed to the computer's other accounts: only its user, administrators and SYSTEM get in; a folder that is already there is left as it is. A settings file that is there but cannot be read, or is damaged, stops the start with code 1 and its name; it is not touched.
+The settings folder is `config` beside the program's real place (links followed), unless `--config-dir PATH` or `LLM_MESH_CONFIG_DIR` names another. The app with a window keeps its settings there too: unpacked in one folder, the app and the server share `config`. On Linux a folder the server makes has mode 0700. On Windows a folder the server makes is closed to the computer's other accounts: only its user, administrators and SYSTEM get in; a folder that is already there is left as it is. A settings file that is there but cannot be read, or is damaged, stops the start with code 1 and its name; it is not touched.
 
 | File | Holds |
 | --- | --- |
