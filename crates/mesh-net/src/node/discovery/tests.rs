@@ -384,6 +384,12 @@ fn the_last_addresses_are_the_ones_announced() {
         while !bench.dht.jobs.is_empty() {
             bench.step().await;
         }
+        // A server has closed the stream by now, and may store what it was told a moment later.
+        let begun = Instant::now();
+        while net.stored().len() < 3 {
+            assert!(begun.elapsed() < secs(5), "{} stored", net.stored().len());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let me = bench.id();
         let stored = net.stored();
         assert_eq!(stored.len(), 3);
