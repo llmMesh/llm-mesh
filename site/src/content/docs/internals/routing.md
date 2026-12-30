@@ -11,6 +11,12 @@ An engine answers one request at a time, so it matters both who has the model an
 
 A conversation is recognised by how it begins: the model, the instructions and your first message. The app keeps a fingerprint of that in memory for ten minutes after the last message, never the text. A conversation moves on if its machine has at least two requests more than the least busy one.
 
+## When two names are the same model
+
+Engines write the same model in different ways: `gemma-3-27b`, `google/gemma-3-27b`, `gemma3:27b`, `gemma-3-27b-Q4_K_M`, `gemma-3-27b@q4_k_m`, `lmstudio-community/gemma-3-27b-GGUF` and `gemma-3-27b:2` all name one model. Another quantization counts as the same model. So does another loaded copy, written with a last `:<digits>`; a size such as `:8b` or `-8b` is part of the name.
+
+When more than one model fits, the exact name comes first, then one that differs only by a trailing `:<digits>`, then a wider match. A wider match that is loaded here answers before a friend's; one that would have to be loaded first answers only if no friend has the model ready. A machine that is in no network compares names strictly. The lists the app shows and the status it gives friends still keep each exact name separate.
+
 ## When a machine fails
 
 If it can't be reached, is full, or fails before the first part of the answer, the next machine is asked, three friends at most. One that failed comes last for 30 seconds.

@@ -1034,11 +1034,15 @@ impl Table {
 #[test]
 fn it_goes_to_a_free_member() {
     let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1]);
-    let named = named(&format!(" {} ", MODEL.to_uppercase()));
-    for (id, body) in (2..).zip([says("a"), "{}".to_string(), named]) {
+    let by_alias = named(&format!(" {} ", MODEL.to_uppercase()));
+    for (id, (body, expected)) in (2..).zip([
+        (says("a"), says("a")),
+        ("{}".to_string(), "{}".to_string()),
+        (by_alias, named(MODEL)),
+    ]) {
         let mut client = rig.send(&body);
         let heard = far.hear();
-        assert_eq!((heard.peer, heard.body.as_str()), (member(1), body.as_str()));
+        assert_eq!((heard.peer, heard.body.as_str()), (member(1), expected.as_str()));
         heard.answer_whole();
         let answer = client.answer().unwrap();
         assert_eq!((answer.status, answer.body.as_str()), (200, WHOLE));

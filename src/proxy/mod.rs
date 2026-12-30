@@ -14,6 +14,7 @@ mod gate;
 mod generate;
 mod lan;
 mod members;
+mod model_name;
 mod origin;
 mod outgoing;
 mod queue;

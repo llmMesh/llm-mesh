@@ -309,6 +309,26 @@ fn the_model_rule() {
 }
 
 #[test]
+fn a_member_is_answered_by_the_engine_s_own_id_for_a_wide_name() {
+    let engine = StandIn::whole();
+    let its_id = "its/own-id";
+    let model = Listed {
+        id: its_id.into(),
+        name: "gemma-3-27b".into(),
+        loaded: Loaded::Yes,
+        is_embedding: false,
+    };
+    engine.lists(&[(its_id, "loaded")]);
+    let rig = Rig::with(vec![super::engine(1, engine.port, vec![model])], LIMITS);
+    let members = rig.members();
+    let body = json!({"model": "gemma3:27b", "messages": []}).to_string();
+    let answer = members.ask(1, post_to(CHAT, "Mesh-Model: gemma3:27b\r\n", &body));
+    assert_eq!(answer.status, 200);
+    let got: Value = serde_json::from_str(&engine.bodies()[0]).unwrap();
+    assert_eq!(got["model"], its_id);
+}
+
+#[test]
 fn a_member_s_request_is_checked_again_at_its_turn() {
     let engine = StandIn::held();
     let mut rig = Rig::new(&engine);

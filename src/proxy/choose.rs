@@ -9,9 +9,20 @@ use mesh_net::PeerId;
 
 use super::contract::ServedEngine;
 use super::conversation::Fingerprint;
+use super::model_name::{self, Closeness};
 use super::queue::Standing;
 use crate::engines::{EngineId, Listed, Loaded};
 use crate::names::is_unfit;
+
+pub use super::model_name::{compared, is_same};
+
+/// How this request's name is compared: the three levels, or today's strict comparison.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Wide,
+    Exact,
+    Untrimmed,
+}
 
 /// The most members that one request is tried with, whether they could be reached or not.
 pub const MOST_TRIED: usize = 3;
@@ -48,7 +59,7 @@ pub struct Wish<'a> {
     pub remembered: Option<PeerId>,
     /// Those that this request has been tried with.
     pub tried: &'a [PeerId],
-    /// Space around the name matters.
+    /// Space around the name matters, and no wider match is used.
     pub is_untrimmed: bool,
     /// The request may leave this machine for a member that is free, if every engine here that has
     /// the model is busy. One that is too long for members may not.
@@ -95,25 +106,43 @@ pub fn choose(
         (None, [_, _, ..]) => return Err(NoChoice::SeveralModels { served: served(here, offers) }),
         (asked, _) => asked,
     };
-    let own = asked.and_then(|asked| {
-        let compared = if wish.is_untrimmed { str::to_lowercase } else { compared };
-        let asked = compared(asked);
-        find(here, standing, |model| compared(&model.name) == asked)
+    let mode = if wish.is_untrimmed {
+        Mode::Untrimmed
+    } else if wish.model.is_some() {
+        Mode::Wide
+    } else {
+        Mode::Exact
+    };
+    let own = asked.and_then(|asked| match mode {
+        Mode::Wide => {
+            find_near(here, standing, asked).or_else(|| find_wide_loaded(here, standing, asked))
+        }
+        Mode::Exact => find(here, standing, |model| is_same(asked, &model.name)),
+        Mode::Untrimmed => {
+            let asked = asked.to_lowercase();
+            find(here, standing, |model| model.name.to_lowercase() == asked)
+        }
     });
     if let Some(own) = own {
         if !wish.may_leave || standing(own.engine) != Standing::Busy {
             return Ok(Choice::Here(own));
         }
-        let mut free = able(offers, asked, wish.tried);
+        let mut free = able(offers, asked, wish.tried, mode);
         free.retain(|offer| offer.is_free());
-        return Ok(first(&free, wish).unwrap_or(Choice::Here(own)));
+        return Ok(first(&free, wish, asked, mode).unwrap_or(Choice::Here(own)));
     }
     let served = served(here, offers);
     if asked.is_none() && served.len() > 1 {
         return Err(NoChoice::SeveralModels { served });
     }
-    if let Some(member) = first(&able(offers, asked, wish.tried), wish) {
+    if let Some(member) = first(&able(offers, asked, wish.tried, mode), wish, asked, mode) {
         return Ok(member);
+    }
+    // Only now one that has to be loaded first: a member may have it ready.
+    if mode == Mode::Wide
+        && let Some(own) = asked.and_then(|asked| find_wide_any(here, standing, asked))
+    {
+        return Ok(Choice::Here(own));
     }
     Err(if served.is_empty() { NoChoice::Nothing } else { NoChoice::NotFound { served } })
 }
@@ -124,18 +153,31 @@ pub fn at_home(
     standing: &dyn Fn(EngineId) -> Standing,
     name: &str,
 ) -> Option<Own> {
-    let name = compared(name);
-    find(here, standing, |model| compared(&model.name) == name)
+    find_near(here, standing, name)
+        .or_else(|| find_wide_loaded(here, standing, name))
+        .or_else(|| find_wide_any(here, standing, name))
 }
 
-/// The same for a member's request, which can have only what is offered.
+/// The same for a member's request, which can have only what is offered. The closest offered
+/// model answers, exact before near before wide, and then the least busy engine.
 pub fn for_member(
     here: &[ServedEngine],
     standing: &dyn Fn(EngineId) -> Standing,
     name: &str,
 ) -> Option<Own> {
-    let name = compared(name);
-    find(here, standing, |model| model.is_offered() && compared(&model.name) == name)
+    let engines = here.iter().map(|engine| (standing(engine.id), engine));
+    let models = engines.flat_map(|(standing, engine)| {
+        engine.models.iter().map(move |model| (standing, engine, model))
+    });
+    let fit = models.filter_map(|(standing, engine, model)| {
+        if !model.is_offered() {
+            return None;
+        }
+        let closeness = model_name::closeness(name, &model.name)?;
+        Some((closeness.rank(), standing, engine, model))
+    });
+    let best = fit.min_by_key(|(closeness, standing, _, _)| (*closeness, *standing));
+    best.map(|(_, _, engine, model)| own(engine, model))
 }
 
 /// Every model that members are offered, once, at the engine that would answer.
@@ -149,19 +191,71 @@ pub fn offered(here: &[ServedEngine], standing: &dyn Fn(EngineId) -> Standing) -
 }
 
 /// The first model that will do, at one of the engines that have the least to do. Of several there,
-/// one that is loaded: another one would have to be loaded first, for nothing.
+/// one that is loaded: another one would have to be loaded first, for nothing. An exact name comes
+/// before a near one only after that.
 fn find(
     here: &[ServedEngine],
     standing: &dyn Fn(EngineId) -> Standing,
     will_do: impl Fn(&Listed) -> bool,
 ) -> Option<Own> {
+    find_ranked(here, standing, |model| will_do(model).then_some(0))
+}
+
+/// `find`, with a number that breaks a tie after load; lower comes first.
+fn find_ranked(
+    here: &[ServedEngine],
+    standing: &dyn Fn(EngineId) -> Standing,
+    rank: impl Fn(&Listed) -> Option<u8>,
+) -> Option<Own> {
     let engines = here.iter().map(|engine| (standing(engine.id), engine));
     let models = engines.flat_map(|(standing, engine)| {
         engine.models.iter().map(move |model| (standing, engine, model))
     });
-    let fit = models.filter(|(.., model)| will_do(model));
-    let best = fit.min_by_key(|(standing, _, model)| (*standing, model.loaded != Loaded::Yes));
-    best.map(|(_, engine, model)| own(engine, model))
+    let fit = models.filter_map(|(standing, engine, model)| {
+        rank(model).map(|rank| (standing, engine, model, rank))
+    });
+    let best = fit.min_by_key(|(standing, _, model, rank)| {
+        (*standing, model.loaded != Loaded::Yes, *rank)
+    });
+    best.map(|(_, engine, model, _)| own(engine, model))
+}
+
+/// An exact or near name here, any state. An exact one comes before a near one after load.
+fn find_near(
+    here: &[ServedEngine],
+    standing: &dyn Fn(EngineId) -> Standing,
+    asked: &str,
+) -> Option<Own> {
+    find_ranked(here, standing, |model| {
+        model_name::closeness(asked, &model.name).and_then(|close| {
+            matches!(close, Closeness::Exact | Closeness::Near).then(|| close.rank())
+        })
+    })
+}
+
+/// A wide name here that the engine says is loaded: it can answer without loading another.
+fn find_wide_loaded(
+    here: &[ServedEngine],
+    standing: &dyn Fn(EngineId) -> Standing,
+    asked: &str,
+) -> Option<Own> {
+    find_ranked(here, standing, |model| {
+        if model.loaded != Loaded::Yes {
+            return None;
+        }
+        model_name::closeness(asked, &model.name).map(Closeness::rank)
+    })
+}
+
+/// A wide name here, whatever the engine says of its load.
+fn find_wide_any(
+    here: &[ServedEngine],
+    standing: &dyn Fn(EngineId) -> Standing,
+    asked: &str,
+) -> Option<Own> {
+    find_ranked(here, standing, |model| {
+        model_name::closeness(asked, &model.name).map(Closeness::rank)
+    })
 }
 
 /// The engines in the order in which they are asked: one that has nothing to do comes first, and
@@ -180,28 +274,44 @@ fn own(engine: &ServedEngine, model: &Listed) -> Own {
 }
 
 /// The members that may be tried now: those with the model, or with any if it is `None`.
-fn able<'a>(offers: &'a [Offer], model: Option<&str>, tried: &[PeerId]) -> Vec<&'a Offer> {
+fn able<'a>(
+    offers: &'a [Offer],
+    model: Option<&str>,
+    tried: &[PeerId],
+    mode: Mode,
+) -> Vec<&'a Offer> {
     if tried.len() >= MOST_TRIED {
         return Vec::new();
     }
-    let has_it = |offer: &Offer| would_do(model, &offer.model);
+    let has_it = |offer: &Offer| would_do(model, &offer.model, mode);
     offers.iter().filter(|offer| has_it(offer) && !tried.contains(&offer.peer)).collect()
 }
 
 /// The one of `able` that comes first.
-fn first(able: &[&Offer], wish: &Wish) -> Option<Choice> {
+fn first(
+    able: &[&Offer],
+    wish: &Wish,
+    asked: Option<&str>,
+    mode: Mode,
+) -> Option<Choice> {
     // A conversation stays with its member, unless that one is much busier than another that works.
     // One request more is not enough: the other would have to read all of the conversation.
     let least = able.iter().filter(|offer| !offer.failed).map(|offer| offer.load).min();
     let is_far_above = |load: u32| least.is_some_and(|least| load.saturating_sub(least) >= CROWDED);
     let is_crowded = |peer| able.iter().any(|offer| offer.peer == peer && is_far_above(offer.load));
     let kept = wish.remembered.filter(|peer| !is_crowded(*peer));
-    // The least comes first.
+    let closeness = |offer: &Offer| match (asked, mode) {
+        (Some(asked), Mode::Wide) => model_name::closeness(asked, &offer.model)
+            .map_or(Closeness::Wide.rank() + 1, Closeness::rank),
+        _ => 0,
+    };
+    // The least comes first, then a closer name.
     let order = |offer: &&&Offer| {
         (
             offer.failed,
             Some(offer.peer) != kept,
             offer.load,
+            closeness(offer),
             // It settles all that follows, if there is a conversation.
             wish.conversation.map(|conversation| Reverse(conversation.rank(&offer.peer))),
             // One that has yet to be measured comes after those that have been.
@@ -214,8 +324,13 @@ fn first(able: &[&Offer], wish: &Wish) -> Option<Choice> {
     Some(Choice::Member { peer: best.peer, model: best.model.clone() })
 }
 
-fn would_do(asked: Option<&str>, model: &str) -> bool {
-    asked.is_none_or(|asked| is_same(asked, model))
+fn would_do(asked: Option<&str>, model: &str, mode: Mode) -> bool {
+    let Some(asked) = asked else { return true };
+    match mode {
+        Mode::Wide => model_name::closeness(asked, model).is_some(),
+        Mode::Exact => is_same(asked, model),
+        Mode::Untrimmed => asked.to_lowercase() == model.to_lowercase(),
+    }
 }
 
 /// The names of the models here that are `meant`, each once, in the order of the engines.
@@ -238,16 +353,6 @@ pub fn served(here: &[ServedEngine], offers: &[Offer]) -> Vec<String> {
     others.sort();
     others.dedup_by(|one, other| one.0 == other.0);
     own.into_iter().chain(others.into_iter().map(|(_, name)| name)).map(Into::into).collect()
-}
-
-/// Whether two names are of the same model, which is all that anybody checks.
-pub fn is_same(one: &str, other: &str) -> bool {
-    compared(one) == compared(other)
-}
-
-/// A model's name as it is when names are compared. Where there are many, make this of each once.
-pub fn compared(name: &str) -> String {
-    name.trim().to_lowercase()
 }
 
 /// Whether a member's model can be asked for by this name. One that cannot counts as none, in what
@@ -754,5 +859,228 @@ mod tests {
         // It does not depend on the order of the members.
         let turned: Vec<_> = offers.iter().rev().cloned().collect();
         assert_eq!(served(&ready("two"), &turned), served(&ready("two"), &offers));
+    }
+
+    // Near and wide names
+
+    #[test]
+    fn wide_matches_never_load_while_a_member_has_it_ready() {
+        let mut here = ready("gemma3:27b");
+        here[0].models[0].loaded = NOT_LOADED;
+        let offers = [offer(1, "gemma-3-27b-Q4_K_M", 0)];
+        let asked = asks(Some("gemma-3-27b"));
+        assert_eq!(
+            choose(&here, &offers, &asked),
+            member(1, "gemma-3-27b-Q4_K_M"),
+            "a member that has it ready answers"
+        );
+        assert_eq!(
+            choose(&here, &[], &asked),
+            at_engine(1, "gemma3:27b"),
+            "with no member it still answers here, whatever its load"
+        );
+        here[0].models[0].loaded = Loaded::Yes;
+        assert_eq!(
+            choose(&here, &offers, &asked),
+            at_engine(1, "gemma3:27b"),
+            "a loaded wide model here answers before a member"
+        );
+        here[0].models[0].loaded = NOT_LOADED;
+        let tried = Wish { tried: &[peer(1)], ..asked };
+        assert_eq!(
+            choose(&here, &offers, &tried),
+            at_engine(1, "gemma3:27b"),
+            "a tried member leaves the wide model here"
+        );
+    }
+
+    #[test]
+    fn an_lm_studio_copy_that_is_loaded_answers_over_an_unloaded_key() {
+        let mut here = [engine(1, &["gemma-3-27b", "gemma-3-27b:2"])];
+        here[0].models[0].loaded = NOT_LOADED;
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b"))),
+            at_engine(1, "gemma-3-27b:2")
+        );
+        here[0].models[0].loaded = Loaded::Yes;
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b"))),
+            at_engine(1, "gemma-3-27b"),
+            "both loaded: the exact one before the copy"
+        );
+        let here = [engine(1, &["gemma-3-27b:2", "gemma-3-27b"])];
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b"))),
+            at_engine(1, "gemma-3-27b"),
+            "the exact one wherever it is listed"
+        );
+    }
+
+    #[test]
+    fn of_two_quantizations_the_exact_name_asked_for_answers() {
+        let here = [engine(1, &["gemma-3-27b-Q8_0", "gemma-3-27b-Q4_K_M"])];
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b-Q4_K_M"))),
+            at_engine(1, "gemma-3-27b-Q4_K_M")
+        );
+        let mut here = here;
+        here[0].models[0].loaded = NOT_LOADED;
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b"))),
+            at_engine(1, "gemma-3-27b-Q4_K_M"),
+            "the loaded quantization"
+        );
+        here[0].models[0].loaded = Loaded::Yes;
+        assert_eq!(
+            choose(&here, &[], &asks(Some("gemma-3-27b"))),
+            at_engine(1, "gemma-3-27b-Q8_0"),
+            "both loaded: the first in the list"
+        );
+    }
+
+    #[test]
+    fn a_busy_near_model_may_leave_to_a_free_member_with_a_wide_match() {
+        let here = ready("gemma-3-27b");
+        let wish = Wish { may_leave: true, ..asks(Some("gemma-3-27b")) };
+        assert_eq!(
+            choose(&here, &[offer(1, "gemma3:27b", 0)], &wish),
+            member(1, "gemma3:27b")
+        );
+        assert_eq!(
+            choose(&here, &[offer(2, "gemma-3-27b", 1)], &wish),
+            at_engine(1, "gemma-3-27b"),
+            "a busy member does not take its place"
+        );
+    }
+
+    #[test]
+    fn among_members_the_closer_name_comes_after_failure_remembered_and_load() {
+        let asked = "gemma-3-27b";
+        let offers = [
+            offer(1, "gemma3:27b", 0),
+            offer(2, "gemma-3-27b", 0),
+            offer(3, "gemma-3-27b:2", 0),
+        ];
+        assert_eq!(choose(&NOTHING, &offers, &asks(Some(asked))), member(2, asked));
+        let offers = [
+            offer(1, "gemma3:27b", 0),
+            offer(2, "gemma-3-27b", 1),
+            offer(3, "gemma-3-27b:2", 1),
+        ];
+        assert_eq!(
+            choose(&NOTHING, &offers, &asks(Some(asked))),
+            member(1, "gemma3:27b"),
+            "load decides before closeness"
+        );
+        let offers = [offer(1, "gemma3:27b", 0), offer(3, "gemma-3-27b:2", 0)];
+        assert_eq!(
+            choose(&NOTHING, &offers, &asks(Some(asked))),
+            member(3, "gemma-3-27b:2"),
+            "near before wide"
+        );
+        let failed = Offer { failed: true, ..offer(2, "gemma-3-27b", 0) };
+        assert_eq!(
+            choose(&NOTHING, &[failed, offer(1, "gemma3:27b", 0)], &asks(Some(asked))),
+            member(1, "gemma3:27b"),
+            "failure decides before closeness"
+        );
+        let conversation = conversation(1);
+        let wish = Wish {
+            conversation: Some(&conversation),
+            remembered: Some(peer(1)),
+            ..asks(Some(asked))
+        };
+        let offers = [offer(1, "gemma3:27b", 1), offer(2, "gemma-3-27b", 1)];
+        assert_eq!(
+            choose(&NOTHING, &offers, &wish),
+            member(1, "gemma3:27b"),
+            "the conversation's member before closeness"
+        );
+        // One member with several matching models makes an offer for each.
+        let offers = [offer(1, "gemma3:27b", 0), offer(1, "gemma-3-27b", 0)];
+        assert_eq!(choose(&NOTHING, &offers, &asks(Some(asked))), member(1, asked));
+    }
+
+    #[test]
+    fn for_member_takes_the_closest_offered_model() {
+        let here = [
+            engine(1, &["gemma3:27b"]),
+            engine(2, &["gemma-3-27b:2"]),
+            engine(3, &["gemma-3-27b"]),
+        ];
+        let first_is_busy = |engine| match engine {
+            EngineId(3) => Standing::Busy,
+            _ => Standing::Free,
+        };
+        assert_eq!(
+            for_member(&here, &first_is_busy, "gemma-3-27b"),
+            Some(own(3, "gemma-3-27b")),
+            "exact before near before wide"
+        );
+        let here = [engine(1, &["gemma3:27b"]), engine(2, &["gemma-3-27b:2"])];
+        assert_eq!(
+            for_member(&here, &|_| Standing::Free, "gemma-3-27b"),
+            Some(own(2, "gemma-3-27b:2")),
+            "near before wide"
+        );
+        let mut here = [engine(4, &["gemma-3-27b-Q4_K_M"]), engine(5, &["gemma-3-27b-Q8_0"])];
+        here[0].models[0].loaded = NOT_LOADED;
+        assert_eq!(
+            for_member(&here, &|_| Standing::Free, "gemma-3-27b"),
+            Some(own(5, "gemma-3-27b-Q8_0")),
+            "wide only, and offered only"
+        );
+    }
+
+    #[test]
+    fn at_home_picks_what_choose_would_pick_here() {
+        let mut here = [engine(1, &["gemma3:27b", "gemma-3-27b"])];
+        here[0].models[0].loaded = Loaded::Yes;
+        here[0].models[1].loaded = NOT_LOADED;
+        assert_eq!(
+            at_home(&here, &|_| Standing::Free, "gemma-3-27b"),
+            Some(own(1, "gemma-3-27b")),
+            "near, whatever its load"
+        );
+        let here = [engine(1, &["gemma3:27b"])];
+        assert_eq!(
+            at_home(&here, &|_| Standing::Free, "gemma-3-27b"),
+            Some(own(1, "gemma3:27b")),
+            "wide and loaded"
+        );
+        let mut here = here;
+        here[0].models[0].loaded = NOT_LOADED;
+        assert_eq!(
+            at_home(&here, &|_| Standing::Free, "gemma-3-27b"),
+            Some(own(1, "gemma3:27b")),
+            "wide, whatever its load"
+        );
+        assert_eq!(
+            at_home(&ready("gemma-3-27b-it"), &|_| Standing::Free, "gemma-3-27b"),
+            None
+        );
+    }
+
+    #[test]
+    fn untrimmed_names_take_no_wider_match() {
+        let not_found = Err(NoChoice::NotFound { served: names(&["gemma-3-27b"]) });
+        for asked in ["gemma3:27b", "gemma-3-27b:2", "gemma-3-27b-Q4_K_M"] {
+            let wish = Wish { is_untrimmed: true, ..asks(Some(asked)) };
+            assert_eq!(choose(&ready("gemma-3-27b"), &[], &wish), not_found, "{asked}");
+        }
+        let wish = Wish { is_untrimmed: true, ..asks(Some("GEMMA-3-27B")) };
+        assert_eq!(
+            choose(&ready("gemma-3-27b"), &[], &wish),
+            at_engine(1, "gemma-3-27b")
+        );
+    }
+
+    #[test]
+    fn lists_keep_exact_names_apart() {
+        let here = [engine(1, &["gemma:2", "gemma"])];
+        let free = |_| Standing::Free;
+        assert_eq!(super::names(&here, |_| true), vec!["gemma:2", "gemma"]);
+        assert_eq!(served(&here, &[]), names(&["gemma:2", "gemma"]));
+        assert_eq!(offered(&here, &free), [own(1, "gemma:2"), own(1, "gemma")]);
     }
 }

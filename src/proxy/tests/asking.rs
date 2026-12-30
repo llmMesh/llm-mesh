@@ -279,14 +279,16 @@ fn the_member_s_answer_is_passed_on() {
     let mut heard = far.hear();
     assert!(heard.is_from(2));
     assert_eq!(heard.line, format!("POST {CHAT} HTTP/1.1"));
-    assert_eq!(heard.body, body);
+    // The member is asked by its own name in the body too, not by the client's spelling.
+    let passed = body.replace("qwen 9b É", NINE);
+    assert_eq!(heard.body, passed);
     assert_eq!(heard.named(), NINE);
     let mut headers = heard.headers.clone();
     headers.retain(|(name, _)| name != wire::MODEL_HEADER);
     headers.sort();
     let expected = [
         ("accept", "text/event-stream"),
-        ("content-length", &*body.len().to_string()),
+        ("content-length", &*passed.len().to_string()),
         ("content-type", "application/json"),
     ];
     assert_eq!(headers, expected.map(|(name, value)| (name.to_string(), value.to_string())));
@@ -657,6 +659,43 @@ fn a_body_over_16_mib_is_not_for_a_member() {
     assert_eq!(heard.body.len(), longest);
     heard.answer_whole();
     assert_eq!(client.answer().unwrap().status, 200);
+}
+
+#[test]
+fn a_member_gets_its_own_name_in_the_header_and_body_for_a_wide_name() {
+    let rig = Rig::with(vec![], LIMITS);
+    let mut far = Far::new(&rig, &[(1, "gemma-3-27b-Q4_K_M")]);
+    let body = json!({"model": "gemma3:27b", "messages": []}).to_string();
+    let mut client = rig.send(&body);
+    let heard = far.hear();
+    assert_eq!(heard.named(), "gemma-3-27b-Q4_K_M");
+    assert_eq!(
+        serde_json::from_str::<Value>(&heard.body).unwrap()["model"],
+        "gemma-3-27b-Q4_K_M"
+    );
+    heard.answer_whole();
+    assert_eq!(client.answer().unwrap().status, 200);
+}
+
+#[test]
+fn a_wide_name_loads_nothing_here_while_a_member_has_it_ready() {
+    // The member calls it just as the engine here does, and the client in another way.
+    const FILE: &str = "gemma-3-27b-Q4_K_M";
+    let engine = StandIn::whole();
+    let model = Listed {
+        id: FILE.into(),
+        name: FILE.into(),
+        loaded: Loaded::No,
+        is_embedding: false,
+    };
+    let rig = Rig::with(vec![super::engine(1, engine.port, vec![model])], LIMITS);
+    let mut far = Far::new(&rig, &[(1, FILE)]);
+    let mut client = rig.send(&named("gemma-3-27b"));
+    let heard = far.hear();
+    assert_eq!(heard.named(), FILE);
+    heard.answer_whole();
+    assert_eq!(client.answer().unwrap().status, 200);
+    assert!(engine.bodies().is_empty(), "the engine here is not asked");
 }
 
 #[test]
