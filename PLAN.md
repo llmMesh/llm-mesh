@@ -94,9 +94,9 @@ app was also built, tested and used on Ubuntu 26.10 (`reports/Linux window check
 As built in M6; the design is `docs/superpowers/specs/2026-12-25-m6-routing-design.md`. A machine
 answers one request at a time, so the choice looks at load as well as at who knows the conversation.
 
-1. This machine answers if one of its engines has the model. With the setting "Let other machines help when
-   this one is busy" (off at first), a request of its own may go to a member that is free, and keeps
-   its place in the queue here meanwhile.
+1. This machine answers if one of its engines has the model. When they are all busy, a request of its own
+   goes to a member that is free, and keeps its place in the queue here meanwhile. Up to 0.3.0 this was a
+   setting, off at first; the owner took it out (2026-12-30): whoever joins a network trusts its members.
 2. Fingerprint = hash of the model's name and how the conversation begins (system prompt, first user
    message), from the parsed body. Tools are left out.
 3. A table `fingerprint → member`, in memory, 1,000 entries, 10 minutes after the last use. The
@@ -275,7 +275,7 @@ Each milestone ends with a check that must be run, not assumed. Commit when it p
       `reports/M5 two-machine checks.md`. Not checked: two real PCs, Linux.
       What is left: `TODO.md`.
 - [x] **M6 Routing.** Fingerprint from the body, a bounded table with a time limit, load-aware
-      choice, another machine when one fails, and a setting that lets a free member help a busy
+      choice, another machine when one fails, and a free member helps a busy
       machine; Activity shows which member answered, and who else got the request.
       *Done when:* a multi-turn conversation stays on one peer as it grows; killing that
       peer makes the next turn fail over; unit tests cover TTL, eviction and exclusion.
@@ -312,11 +312,11 @@ Each milestone ends with a check that must be run, not assumed. Commit when it p
       *Status 2026-12-29:* done, on Windows 10 and 11, with a stand-in for GitHub's release page:
       `reports/Update checks.md`. A copy that called itself 0.1.9 has installed the published 0.2.0 from the
       real GitHub. What is left: `TODO.md`.
-- [ ] **M12 On a server, without a window.** `llm-mesh-server`, a second program for Linux and Windows with nothing graphical
+- [x] **M12 On a server, without a window.** `llm-mesh-server`, a second program for Linux and Windows with nothing graphical
       in it: steered by commands, listens on the LAN with a key if asked, updates itself when it starts and goes back if that
       fails, runs under systemd or as a Windows service. Same core, network and endpoint as the window. Design and plan:
       `docs/superpowers/specs/2026-12-29-server-cli-design.md`, `docs/superpowers/plans/2026-12-29-server-cli.md`. Seen for real on
-      Linux and on Windows, in a console and as a service: `reports/Server checks.md`. Open: the first release with it.
+      Linux and on Windows, in a console and as a service: `reports/Server checks.md`. Released with 0.3.0 (2026-12-30).
 - [ ] **M7 PolyStrata engine backend. Replaced by M9, not merged.** Spawn `PolyStrata/terminal/serve/server.py`
       (embedded Python + strata exe) behind the engine boundary; its FIFO feeds queue depth.
       *Done when:* the M3 check passes with the PolyStrata engine selected.

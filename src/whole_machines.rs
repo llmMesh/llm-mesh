@@ -162,7 +162,6 @@ impl Machine {
             sharing: true,
             // The test network has no router to ask, whatever is set.
             port_mapping: false,
-            overflow: false,
             look_for_updates: true,
             failed_update: None,
             engines,
@@ -219,7 +218,6 @@ impl Machine {
             port,
             sharing: true,
             port_mapping: false,
-            overflow: false,
             look_for_updates: false,
             failed_update: None,
             engines: Vec::new(),
@@ -383,14 +381,6 @@ impl Machine {
         self.wait(&what, HEARD_WITHIN, |now| {
             seen(now, other).is_some_and(|seen| (seen.running, seen.waiting) == (running, waiting))
         });
-    }
-
-    /// Whether others may answer for it when it is busy.
-    #[track_caller]
-    pub(crate) fn set_overflow(&self, overflow: bool) {
-        let settings = Settings { overflow, ..self.latest().settings.clone() };
-        self.core.send(Command::SaveSettings(settings));
-        self.wait("the switch is saved", PATIENCE, |now| now.settings.overflow == overflow);
     }
 
     /// Waits until the row of the request that came last is in this state. Returns the row.
@@ -1040,7 +1030,9 @@ fn a_node_that_dies_silently() {
     // it is all but certain, and not more, that the head has come too. If it has not, the test proves
     // less, and passes.
     a.hears(&dies, 1, 0);
-    let mut own = dies.send(&chat(None));
+    // On a path that is not for members: one in a chat would go to the other machine, which is free.
+    let mut own = Client::connect(dies.port);
+    own.send(post_to("/v1/embeddings", "", &chat(None)));
     a.hears(&dies, 1, 1);
     has_nothing(&client);
     other.engine.release();
@@ -1069,43 +1061,36 @@ fn a_busy_machine_lets_a_friend_help() {
     let mut first = b.send(&turn(1));
     begins(&mut first);
     a.hears(&b, 1, 0);
-    // Nobody has said that anything may leave.
-    let mut stays = b.send(&turn(2));
-    a.hears(&b, 1, 1);
-    a.hears(&c, 0, 0);
-    assert_eq!(b.latest().activity.queued, 1);
-
-    b.set_overflow(true);
-    let mut leaves = b.send(&turn(3));
+    let mut leaves = b.send(&turn(2));
     begins(&mut leaves);
-    assert_eq!(c.engine.bodies(), [turn(3)]);
+    assert_eq!(c.engine.bodies(), [turn(2)]);
     let row = b.last_row(RequestState::Generating, PATIENCE);
     assert_eq!(row.served_by, Some(ServedBy::Machine(named("Cleo"))));
     a.hears(&c, 1, 0);
+    // Nobody is free now, so the next one waits at home.
+    b.hears(&c, 1, 0);
+    let mut stays = b.send(&turn(3));
     a.hears(&b, 1, 1);
+    assert_eq!(b.latest().activity.queued, 1);
     c.engine.release();
     assert_eq!(rest(&mut leaves), LAST.to_owned() + DONE);
-    let row = b.last_row(RequestState::Done, PATIENCE);
-    assert_eq!(row.served_by, Some(ServedBy::Machine(named("Cleo"))));
+    b.wait("the one that left is done", PATIENCE, |now| {
+        let mut rows = now.activity.recent.iter().filter(|row| row.state == RequestState::Done);
+        rows.any(|row| row.served_by == Some(ServedBy::Machine(named("Cleo"))))
+    });
     assert_eq!(c.last_row(RequestState::Done, PATIENCE).asked_by, AskedBy::Machine(named("Ben")));
     a.hears(&c, 0, 0);
 
-    // The one that came before that stays where it is.
+    // The one that waits stays where it is, though Cleo is free again.
     b.engine.release();
     assert_eq!(rest(&mut first), LAST.to_owned() + DONE);
     begins(&mut stays);
     a.hears(&b, 1, 0);
-    b.set_overflow(false);
-    let mut last = b.send(&turn(4));
-    a.hears(&b, 1, 1);
     b.engine.release();
     assert_eq!(rest(&mut stays), LAST.to_owned() + DONE);
-    begins(&mut last);
-    b.engine.release();
-    assert_eq!(rest(&mut last), LAST.to_owned() + DONE);
     a.hears(&b, 0, 0);
     a.hears(&c, 0, 0);
-    assert_eq!(b.engine.bodies(), [turn(1), turn(2), turn(4)]);
+    assert_eq!(b.engine.bodies(), [turn(1), turn(3)]);
     assert_eq!(c.engine.got().len(), 1);
 
     // One that was away has never counted as one that waits here, nor as more than one there.
@@ -1534,7 +1519,6 @@ fn nothing_leaks() {
     let mut held = b.send(&says(None, true));
     // Until it does, the next one could be held in its place.
     b.wait("its engine holds the request", PATIENCE, |_| !holds.load(SeqCst));
-    b.set_overflow(true);
     assert!(b.ask(&says(None, true)).body.contains(REPLY));
     let row = b.last_row(RequestState::Done, PATIENCE);
     assert_eq!(row.served_by, Some(ServedBy::Machine(named("Cleo"))));

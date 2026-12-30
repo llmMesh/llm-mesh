@@ -95,12 +95,11 @@ fn proxy_with(serving: Vec<ServedEngine>, limits: Limits) -> (Proxy, u16, Receiv
 
 /// Without any members, whose news nobody hears.
 fn wiring(serving: ServingCell, own: OwnStatus, events: Sink) -> Wiring {
-    let (may_leave, members) = (MayLeave::default(), MembersCell::default());
+    let members = MembersCell::default();
     let gate = Gate::default();
     Wiring {
         serving,
         own,
-        may_leave,
         members,
         events,
         news: Arc::new(|_| {}),
@@ -782,7 +781,6 @@ struct Rig {
     port: u16,
     serving: ServingCell,
     own: OwnStatus,
-    may_leave: MayLeave,
     members: MembersCell,
     gate: Gate,
     lan: LanCell,
@@ -820,8 +818,7 @@ impl Rig {
         let lan = LanCell::default();
         let wiring =
             Wiring { news: news_sink, lan: lan.clone(), ..wiring(cell.clone(), own.clone(), sink) };
-        let (may_leave, members, gate) =
-            (wiring.may_leave.clone(), wiring.members.clone(), wiring.gate.clone());
+        let (members, gate) = (wiring.members.clone(), wiring.gate.clone());
         let proxy = start(wiring, limits).unwrap();
         let (opened, port) = open_any(&proxy);
         opened();
@@ -831,7 +828,6 @@ impl Rig {
             port,
             serving,
             own,
-            may_leave,
             members,
             gate,
             lan,

@@ -7,7 +7,8 @@ description: Who can read what, what strangers can see, and what friends can do.
 
 - **The machine that answers can read the request and the answer.** Its owner could too. That is true of any model you don't run yourself.
 - **Nobody on the way can.** Requests and answers go straight from one machine to the other, over an encrypted connection.
-- If your own computer has the model, the request doesn't leave it, unless you turn on *Let other machines help when this one is busy*.
+- If your own computer has the model and is free, the request stays on it. If it is busy, the request can go to a free machine in your networks that has the same model. Up to version 0.3.0 that is a switch in Settings, off at first.
+- **For a question that must not leave your computer,** give your tool the engine's own address (Ollama, LM Studio, llama.cpp…) instead of the one of LLM Mesh.
 - When a machine fails before it starts answering, the request may go to a second and a third one. Activity shows which ones got it.
 
 The app keeps no record of questions or answers. The engine that answers may keep a log of its own.

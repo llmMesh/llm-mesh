@@ -118,7 +118,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [x] Design approved by the owner: `docs/superpowers/specs/2026-12-25-m6-routing-design.md`.
   - [x] Plan approved by the owner: `docs/superpowers/plans/2026-12-25-m6-routing.md`.
   - [x] Tasks 1 to 4: conversations are recognised and stay with their member, and another machine takes over.
-  - [x] Task 5: the setting, off at first: a free member may answer when this machine is busy.
+  - [x] Task 5: the setting, off at first: a free member may answer when this machine is busy. Taken out after 0.3.0 on the
+        owner's word: it is always so.
   - [x] Task 6: three whole machines in a test, `src/whole_machines.rs`.
   - [x] Task 7: the checks by hand (`reports/M6 routing checks.md`).
   - [x] The whole-branch review and its fix wave.
@@ -150,7 +151,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         and Windows did not warn: `reports/Update checks.md`.
   - [ ] The first update that also starts from a published release, 0.2.0 to the next, and one on Windows 11. Raise the
         version in `Cargo.toml` before the tag; the workflow refuses another one.
-  - [x] The picture of Settings (`site/src/assets/settings.png`), taken again with *Look for new versions*.
+  - [x] The picture of Settings (`site/src/assets/settings.png`), taken again with *Look for new versions*, and once more without the
+        switch for busy machines (2026-12-30).
   - [x] 0.2.0 is published (2026-12-29), for Windows and Linux, with the notes of `docs/releases/0.2.0.md`. Both downloads were
         checked: fingerprint, `--self-check`, and the window and endpoint of the Windows one.
   - [ ] The owner, once: turn on immutable releases on GitHub, and two-step sign-in for every account that can
@@ -164,7 +166,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [x] Seen for real: Linux under systemd, two servers in a network, Windows in a console and as a service
         (`reports/Server checks.md`). The service had never been installable; corrected.
   - [ ] Never seen: the service starting with Windows, and a shutdown of Windows during an answer.
-  - [ ] The first release with the server: its workflow jobs have never run. Raise the version in `Cargo.toml` first.
+  - [x] The first release with the server: 0.3.0, published on 2026-12-30. All four downloads were checked: fingerprint and
+        `--self-check`; both servers and the window of the Windows app started, answered and stopped.
   - [x] The wording of `AGENTS.md`: two programs (the owner's word, 2026-12-30). `master` with the faster tests is merged in.
   - [x] The first pull request (#4), merged on the owner's word (2026-12-30).
 

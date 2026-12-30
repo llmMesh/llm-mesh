@@ -57,7 +57,7 @@ pub async fn elsewhere(
     // Members answer on these paths only, each in one spelling.
     let path = known_spelling(head.uri.path(), &wire::GENERATION_PATHS);
     // One that is too long for members just stays.
-    let may_leave = app.may_leave.get() && body.len() <= wire::MAX_BODY;
+    let may_leave = body.len() <= wire::MAX_BODY;
     let wish = Wish { model: asked, is_untrimmed, may_leave, ..Wish::default() };
     // The model that members are to answer with is settled here once, for all tries.
     let model = match settle(app, path.is_some(), &wish) {
@@ -78,7 +78,6 @@ pub async fn elsewhere(
         body,
         model,
         conversation,
-        may_leave,
         kept: None,
         tried: Vec::new(),
         suspect: None,
@@ -116,8 +115,6 @@ struct Tries<'a> {
     body: &'a Bytes,
     model: String,
     conversation: Conversation,
-    /// Whether it may go to a member although this machine has the model, as set when it came.
-    may_leave: bool,
     /// Where it waits here if the members fail, from the moment at which it goes to one instead of
     /// waiting here. It is aside, and given up when a member's answer has begun.
     kept: Option<Kept>,
@@ -232,8 +229,6 @@ impl Tries<'_> {
     /// Who is next, as things are now. `None`: nobody, whatever the reason.
     fn next(&mut self) -> Option<Next> {
         let here = self.app.serving.get();
-        // Once this is switched off, a request that has left goes to no other member either.
-        let may_leave = self.may_leave && self.app.may_leave.get();
         let link = self.app.link.get();
         let members = self.app.members.get();
         let offers = link.as_ref().map(|link| link.offers(&members)).unwrap_or_default();
@@ -243,7 +238,7 @@ impl Tries<'_> {
             remembered: self.conversation.member(),
             tried: &self.tried,
             is_untrimmed: false,
-            may_leave,
+            may_leave: true,
         };
         let standing = |engine| self.standing(engine);
         let (peer, model) = match choose(&here, &standing, &offers, &wish).ok()? {

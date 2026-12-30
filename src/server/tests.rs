@@ -1175,8 +1175,6 @@ mod slow {
         assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Sharing, true)).code, 0);
         assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::RouterPort, false)).code, 0);
         assert!(!machine.latest().settings.port_mapping);
-        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Overflow, true)).code, 0);
-        assert!(machine.latest().settings.overflow);
         assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Updates, false)).code, 0);
         assert!(!machine.latest().settings.look_for_updates);
 

@@ -237,7 +237,6 @@ fn an_engine_whose_models_changed_keeps_its_queue() {
 fn a_request_leaves_when_every_engine_is_busy_and_comes_home_to_the_free_one() {
     let engines = [StandIn::held(), StandIn::held()];
     let mut rig = Rig::with(both(&engines[0], &engines[1]), LIMITS);
-    rig.may_leave.set(true);
     let mut far = Far::new(&rig, &[(1, MODEL)]);
     let mut clients = vec![rig.send("{}")];
     rig.wait_for_kind(1, queued_at(FIRST, MODEL));
@@ -269,7 +268,6 @@ fn a_request_comes_home_to_the_place_that_it_kept_though_the_table_changed() {
     let engines = [StandIn::held(), StandIn::held()];
     let serving = both(&engines[0], &engines[1]);
     let mut rig = Rig::with(serving.clone(), LIMITS);
-    rig.may_leave.set(true);
     let mut far = Far::new(&rig, &[(1, MODEL)]);
     let mut clients = Vec::new();
     for (id, engine) in (1..).zip([FIRST, SECOND]) {
@@ -307,7 +305,6 @@ fn a_request_comes_home_to_another_engine_if_its_own_lost_the_model() {
     let engines = [StandIn::held(), StandIn::held()];
     let mut serving = both(&engines[0], &engines[1]);
     let mut rig = Rig::with(serving.clone(), LIMITS);
-    rig.may_leave.set(true);
     let mut far = Far::new(&rig, &[(1, MODEL)]);
     let mut clients = vec![rig.send("{}"), rig.send("{}")];
     rig.wait_until_queued(2);

@@ -984,10 +984,9 @@ fn a_member_s_request_is_tried_nowhere() {
 
 /// A machine that is busy: its engine holds a first request, whose client is the last of these. It
 /// has `MODEL`, and so have the members with these numbers.
-fn busy(may_leave: bool, limits: Limits, members: &[u8]) -> (StandIn, Rig, Far, Client) {
+fn busy(limits: Limits, members: &[u8]) -> (StandIn, Rig, Far, Client) {
     let engine = StandIn::held();
     let rig = Rig::with(ready_on(engine.port), limits);
-    rig.may_leave.set(may_leave);
     let with: Vec<_> = members.iter().map(|number| (*number, MODEL)).collect();
     let far = Far::new(&rig, &with);
     let first = rig.send(&says("first"));
@@ -1005,7 +1004,7 @@ fn says_here(text: &str) -> String {
     named_in(&says(text))
 }
 
-/// Sends a request that no member answers, whatever is set.
+/// Sends a request that no member answers.
 fn send_to_stay(rig: &Rig, body: &str) -> Client {
     let mut client = Client::connect(rig.port);
     client.send(post_to("/v1/embeddings", "", body));
@@ -1026,63 +1025,15 @@ impl Table {
     async fn with_a_busy_machine(calm: Calm, models: &[&str]) -> (Self, Place) {
         let table = Self::of(calm, models).await;
         table.calm.app.serving.set(serving(NINE, 1));
-        table.calm.app.may_leave.set(true);
         let queue = queue_of(&table.calm);
         let place = queue.enter(&Asker::You).unwrap();
         (table, place)
     }
 }
 
-/// Whatever is asked for, wherever its conversation is known, and however many wait here.
 #[test]
-fn off_nothing_leaves() {
-    let limits = Limits { waiting: 7, ..LIMITS };
-    let mut rig = Rig::with(vec![], limits);
-    assert!(!rig.may_leave.get(), "it is off until it is said");
-    let mut far = Far::new(&rig, &[(1, NINE), (2, NINE), (3, NINE)]);
-    let mut client = rig.send(&turn("one", 1));
-    far.hear().answer_whole();
-    assert_eq!(client.answer().unwrap().status, 200);
-    rig.end_of(1);
-    // One that is with a member when this machine gets the model and is busy at once.
-    let on_its_way = rig.send(&turn("two", 1));
-    let heard = far.hear();
-
-    let engine = StandIn::held();
-    rig.serving.set(serving(NINE, engine.port));
-    let mut clients = vec![rig.send("{}")];
-    engine.wait_for_requests(1);
-    drop(heard);
-    rig.wait_for_kind(2, home());
-    for body in [turn("one", 2), named(NINE), named(&format!(" {} ", NINE.to_lowercase()))] {
-        clients.push(rig.send(&body));
-    }
-    for path in wire::GENERATION_PATHS.iter().filter(|path| **path != CHAT) {
-        let mut client = Client::connect(rig.port);
-        client.send(post_to(path, "", "{}"));
-        clients.push(client);
-    }
-    for id in 3..=9 {
-        rig.wait_for_kind(id, queued(NINE));
-    }
-    let answer = rig.ask("{}");
-    assert_eq!((answer.status, answer.code()), (429, json!("queue_full")));
-    far.assert_nobody_is_asked();
-
-    clients.push(on_its_way);
-    for _ in &clients {
-        engine.release();
-    }
-    for client in &mut clients {
-        assert_eq!(client.answer().unwrap().body, WHOLE);
-    }
-    assert_eq!(engine.got().len(), 8);
-    far.assert_nobody_is_asked();
-}
-
-#[test]
-fn on_it_goes_to_a_free_member() {
-    let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1]);
+fn it_goes_to_a_free_member() {
+    let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1]);
     let named = named(&format!(" {} ", MODEL.to_uppercase()));
     for (id, body) in (2..).zip([says("a"), "{}".to_string(), named]) {
         let mut client = rig.send(&body);
@@ -1104,8 +1055,8 @@ fn on_it_goes_to_a_free_member() {
 
 /// Another path is not for members, however busy this machine is.
 #[test]
-fn on_other_paths_stay() {
-    let (engine, mut rig, mut far, _first) = busy(true, LIMITS, &[1]);
+fn other_paths_stay() {
+    let (engine, mut rig, mut far, _first) = busy(LIMITS, &[1]);
     let mut client = send_to_stay(&rig, "{}");
     rig.wait_for_kind(2, queued(MODEL));
     engine.release();
@@ -1115,7 +1066,7 @@ fn on_other_paths_stay() {
 }
 
 #[test]
-fn on_with_no_free_member_it_waits_here() {
+fn with_no_free_member_it_waits_here() {
     let waits = busy_with(0, 1);
     for status in [running(1), waits, has("Qwen 4B"), PeerStatus { sharing: false, ..has(NINE) }] {
         on_a_paused_clock(ROOM, |calm| async move {
@@ -1147,7 +1098,6 @@ fn on_with_no_free_member_it_waits_here() {
 fn free_again_the_conversation_comes_home() {
     let engine = StandIn::held();
     let mut rig = Rig::with(serving(NINE, engine.port), LIMITS);
-    rig.may_leave.set(true);
     let mut far = Far::new(&rig, &[(1, NINE), (2, NINE)]);
     let mut first = rig.send("{}");
     engine.wait_for_requests(1);
@@ -1200,7 +1150,7 @@ fn if_the_members_fail_it_is_answered_here_before_those_that_came_later() {
         (refusal(503), 3),
     ];
     for (sent, tries) in ways {
-        let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1, 2, 3, 4]);
+        let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1, 2, 3, 4]);
         far.gate.held.send_replace(true);
         let mut client = rig.send(&says("leaves"));
         let mut opened = Some(far.next());
@@ -1247,7 +1197,7 @@ fn if_the_members_fail_it_is_answered_here_before_those_that_came_later() {
 fn what_a_member_refuses_to_answer_is_answered_here() {
     for status in [302, 400, 413, 422] {
         for is_whole in [true, false] {
-            let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1, 2]);
+            let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1, 2]);
             let mut client = rig.send(&says("leaves"));
             let mut heard = far.hear();
             let mut later = send_to_stay(&rig, &says("later"));
@@ -1423,7 +1373,7 @@ fn what_a_member_refuses_to_answer_is_passed_on_if_it_has_no_place_here() {
 /// It does not go on to the next member, which is free as well.
 #[test]
 fn if_this_machine_is_free_by_then_it_is_answered_here_at_once() {
-    let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1, 2]);
+    let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1, 2]);
     let mut client = rig.send(&says("leaves"));
     let heard = far.hear();
     engine.release();
@@ -1441,7 +1391,7 @@ fn if_this_machine_is_free_by_then_it_is_answered_here_at_once() {
 /// While it is away the engine is not kept for it.
 #[test]
 fn others_are_answered_here_while_one_is_away() {
-    let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1]);
+    let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1]);
     let mut client = rig.send(&says("leaves"));
     let heard = far.hear();
     let mut later = send_to_stay(&rig, &says("later"));
@@ -1457,7 +1407,7 @@ fn others_are_answered_here_while_one_is_away() {
 
 #[test]
 fn without_the_link_it_comes_home() {
-    let (engine, mut rig, mut far, mut first) = busy(true, LIMITS, &[1, 2]);
+    let (engine, mut rig, mut far, mut first) = busy(LIMITS, &[1, 2]);
     let mut client = rig.send(&named(&format!("{MODEL} ")));
     let heard = far.hear();
     take_the_link(&rig);
@@ -1471,7 +1421,7 @@ fn without_the_link_it_comes_home() {
 
 #[test]
 fn a_full_queue_refuses_it() {
-    let (engine, mut rig, mut far, _first) = busy(true, Limits { waiting: 1, ..LIMITS }, &[1, 2]);
+    let (engine, mut rig, mut far, _first) = busy(Limits { waiting: 1, ..LIMITS }, &[1, 2]);
     let mut client = rig.send(&says("leaves"));
     let mut heard = far.hear();
     // Its place here is the only one, though it is with a member and another one is free.
@@ -1503,7 +1453,7 @@ fn a_full_queue_refuses_it() {
 #[test]
 fn a_body_over_16_mib_stays() {
     let limits = Limits { body: Limits::APP.body, ..LIMITS };
-    let (engine, mut rig, mut far, _first) = busy(true, limits, &[1]);
+    let (engine, mut rig, mut far, _first) = busy(limits, &[1]);
     let longest = wire::MAX_BODY;
     let mut client = rig.send(&sized("a", longest + 1));
     rig.wait_for_kind(2, queued(MODEL));
@@ -1521,7 +1471,7 @@ fn a_body_over_16_mib_stays() {
 
 #[test]
 fn several_at_once_spread() {
-    let (engine, mut rig, mut far, _first) = busy(true, LIMITS, &[1, 2]);
+    let (engine, mut rig, mut far, _first) = busy(LIMITS, &[1, 2]);
     let mut clients: Vec<_> = ["a", "b", "c", "d"].map(|text| rig.send(&says(text))).into();
     let heard = [far.hear(), far.hear()];
     assert_ne!(heard[0].peer, heard[1].peer);
@@ -1545,7 +1495,7 @@ fn several_at_once_spread() {
 #[test]
 fn a_member_s_request_never_leaves() {
     let limits = Limits { one_member_waiting: 1, ..LIMITS };
-    let (engine, mut rig, mut far, _first) = busy(true, limits, &[1, 2]);
+    let (engine, mut rig, mut far, _first) = busy(limits, &[1, 2]);
     let asks = || post_to(CHAT, &format!("Mesh-Model: {MODEL}\r\n"), "{}");
     let mut theirs = far.members.send(1, asks());
     rig.wait_until_queued(2);
@@ -1592,62 +1542,12 @@ fn the_client_leaves_while_its_place_is_aside() {
     }
 }
 
-#[test]
-fn the_setting_changes_between_two_requests() {
-    let (engine, mut rig, mut far, _first) = busy(false, LIMITS, &[1, 2]);
-    let mut stays = vec![rig.send(&says("a"))];
-    rig.wait_for_kind(2, queued(MODEL));
-    rig.may_leave.set(true);
-    let mut leaves = rig.send(&says("b"));
-    far.hear().answer_whole();
-    assert_eq!(leaves.answer().unwrap().status, 200);
-    // One that is with a member goes to no other once it is off.
-    stays.push(rig.send(&says("c")));
-    let heard = far.hear();
-    rig.may_leave.set(false);
-    drop(heard);
-    rig.wait_for_kind(4, home());
-    stays.push(rig.send(&says("d")));
-    rig.wait_for_kind(5, queued(MODEL));
-    far.assert_nobody_is_asked();
-    for _ in 0..4 {
-        engine.release();
-    }
-    for client in &mut stays {
-        assert_eq!(client.answer().unwrap().body, WHOLE);
-    }
-    assert_eq!(engine.bodies(), ["first", "a", "c", "d"].map(says_here));
-    far.assert_nobody_is_asked();
-}
-
-/// One that came while it was off, and is with a member because the model was not here.
-#[test]
-fn a_change_of_the_setting_is_for_the_requests_after_it() {
-    let engine = StandIn::held();
-    let mut rig = Rig::with(vec![], LIMITS);
-    let mut far = Far::new(&rig, &[(1, MODEL), (2, MODEL)]);
-    let mut client = rig.send(&says("before"));
-    let heard = far.hear();
-    rig.may_leave.set(true);
-    rig.serving.set(ready_on(engine.port));
-    let mut first = rig.send(&says("first"));
-    engine.wait_for_requests(1);
-    drop(heard);
-    rig.wait_for_kind(1, home());
-    engine.release();
-    engine.release();
-    assert_eq!(first.answer().unwrap().status, 200);
-    assert_eq!(client.answer().unwrap().status, 200);
-    far.assert_nobody_is_asked();
-}
-
 /// It has a place here from the moment at which it would else have come home.
 #[test]
 fn one_that_was_away_before_the_model_was_here_does_not_lose_its_turn() {
     for waiting in [32, 0] {
         let engine = StandIn::held();
         let mut rig = Rig::with(vec![], Limits { waiting, ..LIMITS });
-        rig.may_leave.set(true);
         let mut far = Far::new(&rig, &[(1, MODEL), (2, MODEL)]);
         let mut client = rig.send(&says("away"));
         let heard = far.hear();
@@ -1656,7 +1556,7 @@ fn one_that_was_away_before_the_model_was_here_does_not_lose_its_turn() {
         engine.wait_for_requests(1);
         drop(heard);
         if waiting == 0 {
-            // There is none, as there would be none with the setting off.
+            // There is none.
             let answer = client.answer().unwrap();
             assert_eq!((answer.status, answer.code()), (429, json!("queue_full")));
             far.assert_nobody_is_asked();

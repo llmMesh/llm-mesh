@@ -246,7 +246,7 @@ fn the_look_for_updates_switch_is_saved_with_the_rest(cx: &mut TestAppContext) {
     ] {
         assert!(shows(text, cx), "{text}");
     }
-    let order = ["overflow", "look-for-updates", "save", "update-known"];
+    let order = ["port-mapping", "look-for-updates", "save", "update-known"];
     let bounds = order.map(|id| bounds(id, cx));
     for pair in bounds.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");

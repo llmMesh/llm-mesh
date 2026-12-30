@@ -28,7 +28,7 @@ pub(crate) mod tests;
 
 pub use choose::{can_be_asked_for, compared, offered};
 pub use contract::{
-    Asker, Endpoint, Event, EventKind, Figures, LanOpenFailure, MayLeave, Member, MembersCell,
+    Asker, Endpoint, Event, EventKind, Figures, LanOpenFailure, Member, MembersCell,
     NewsSink, NotReached, Opened, Outcome, OwnStatus, PeerNews, PeerStream, Peers, PeersLink,
     PortProblem, RequestId, ServedEngine, Server, ServingCell, Sink,
 };

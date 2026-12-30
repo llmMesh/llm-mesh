@@ -582,7 +582,6 @@ mod tests {
             port: 45678,
             sharing: false,
             port_mapping: false,
-            overflow: true,
             look_for_updates: true,
             failed_update: None,
             engines: vec![SavedEngine {

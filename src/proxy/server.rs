@@ -34,7 +34,7 @@ use tokio::time::sleep;
 use super::bodies::Bodies;
 use super::choose::{Offer, served};
 use super::contract::{
-    Endpoint, LanOpenFailure, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeersLink,
+    Endpoint, LanOpenFailure, MembersCell, NewsSink, Opened, OwnStatus, PeersLink,
     PortProblem, ServingCell, Sink,
 };
 use super::errors;
@@ -223,7 +223,6 @@ enum Order {
 pub struct Wiring {
     pub serving: ServingCell,
     pub own: OwnStatus,
-    pub may_leave: MayLeave,
     pub members: MembersCell,
     pub events: Sink,
     pub news: NewsSink,
@@ -691,7 +690,6 @@ pub async fn serve_connection<A: Future<Output = Result<Response, Infallible>>>(
 pub struct App {
     pub serving: ServingCell,
     pub own: OwnStatus,
-    pub may_leave: MayLeave,
     pub members: MembersCell,
     pub events: Sink,
     pub news: NewsSink,
@@ -714,12 +712,11 @@ pub struct App {
 
 impl App {
     pub fn new(wiring: Wiring, limits: Limits) -> Self {
-        let Wiring { serving, own, may_leave, members, events, news, gate, lan } = wiring;
+        let Wiring { serving, own, members, events, news, gate, lan } = wiring;
         let bodies = Bodies::new(limits.bodies);
         Self {
             serving,
             own,
-            may_leave,
             members,
             events,
             news,

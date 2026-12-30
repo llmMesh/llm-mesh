@@ -1156,7 +1156,6 @@ impl Machine {
         let wiring = Wiring {
             serving: ServingCell::default(),
             own: OwnStatus::new(status),
-            may_leave: Default::default(),
             members: members.clone(),
             events: Arc::new(|_| {}),
             news: Arc::new(move |news| {

@@ -25,7 +25,6 @@ pub struct SettingsForm {
     name: Entity<InputState>,
     port: Entity<InputState>,
     port_mapping: bool,
-    overflow: bool,
     look_for_updates: bool,
     /// The saved settings as last seen.
     saved: Settings,
@@ -51,12 +50,11 @@ impl SettingsForm {
         });
         let saved = snapshot.settings.clone();
         let settled = SettingsText::default(); // the fields are still empty
-        let SettingsText { port_mapping, overflow, look_for_updates, .. } = settled;
+        let SettingsText { port_mapping, look_for_updates, .. } = settled;
         let mut form = Self {
             name,
             port,
             port_mapping,
-            overflow,
             look_for_updates,
             saved,
             settled,
@@ -84,12 +82,11 @@ impl SettingsForm {
     /// Shows the saved settings, except in a field that was edited since it was filled or
     /// sent: what is typed before the core has answered is kept.
     fn fill(&mut self, window: &mut Window, cx: &mut App) {
-        let SettingsText { name, port, port_mapping, overflow, look_for_updates } =
+        let SettingsText { name, port, port_mapping, look_for_updates } =
             SettingsText::of(&self.saved);
         let settled = &mut self.settled;
         for (shown, settled, saved) in [
             (&mut self.port_mapping, &mut settled.port_mapping, port_mapping),
-            (&mut self.overflow, &mut settled.overflow, overflow),
             (&mut self.look_for_updates, &mut settled.look_for_updates, look_for_updates),
         ] {
             if *shown == *settled {
@@ -117,7 +114,6 @@ impl SettingsForm {
             name: text(&self.name),
             port: text(&self.port),
             port_mapping: self.port_mapping,
-            overflow: self.overflow,
             look_for_updates: self.look_for_updates,
         }
     }
@@ -162,15 +158,6 @@ pub fn content(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
                 of: |form| &mut form.port_mapping,
             }
             .render(form.port_mapping, cx),
-        )
-        .child(
-            SwitchField {
-                id: "overflow",
-                label: "Let other machines help when this one is busy",
-                hint: present::OVERFLOW_HINT,
-                of: |form| &mut form.overflow,
-            }
-            .render(form.overflow, cx),
         )
         .children(view.snapshot.update.is_some().then(|| {
             SwitchField {
