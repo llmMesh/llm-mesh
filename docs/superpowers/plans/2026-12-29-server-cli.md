@@ -361,17 +361,17 @@ pub fn hand_over(place: &Place, how: How) -> ExitCode;    pub enum How { Exec, C
 modify `.github/workflows/{ci,release}.yml`, `tools/licenses.py`, `site/` (Getting started, Privacy, Building, the sidebar if it
 is written by hand), `README.md`, `docs/releases/`.
 
-- [ ] `tools/server-archive.sh <version>`: the program, `licenses.txt`, the service file, in a folder
+- [x] `tools/server-archive.sh <version>`: the program, `licenses.txt`, the service file, in a folder
       `llm-mesh-server-<version>-linux-x64`, as `linux-archive.sh` does. It fails if `readelf -d` names a library other than
       `libc.so.6`, `libm.so.6`, `libgcc_s.so.1`, `ld-linux-x86-64.so.2`.
-- [ ] `licenses.py` takes `--no-default-features` for the server's list.
-- [ ] The workflows build the server after and apart from the window's program, self-check it, and add its files; the Linux
+- [x] `licenses.py` takes `--no-default-features` for the server's list.
+- [x] The workflows build the server after and apart from the window's program, self-check it, and add its files; the Linux
       job for it installs no graphical `-dev` package, in a job of its own.
-- [ ] The page: Linux with systemd (the file word for word), Windows, joining a network, engines, LAN with the three warnings
+- [x] The page: Linux with systemd (the file word for word), Windows, joining a network, engines, LAN with the three warnings
       and the firewall commands, updates and going back, where things are, `--config-dir /etc/llm-mesh` with
       `ReadWritePaths`, that root must not `run` it, what is lost if the console is closed. A test compares the page's file with
       `package/`.
-- [ ] Commit "Server: archives, workflows and documentation".
+- [x] Commit "Server: archives, workflows and documentation".
 
 ### Task 11: seen for real, and the whole branch read (Claude)
 

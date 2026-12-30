@@ -35,6 +35,8 @@ use windows_service::service_dispatcher;
 
 #[cfg(windows)]
 mod install;
+#[cfg(all(windows, test))]
+pub(crate) use install::is_allowed_name;
 #[cfg(windows)]
 mod log;
 

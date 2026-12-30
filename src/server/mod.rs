@@ -10,6 +10,8 @@ mod hand_over;
 mod rights;
 mod run;
 mod service;
+#[cfg(all(windows, test))]
+pub(crate) use service::is_allowed_name;
 mod stop;
 mod texts;
 mod update;

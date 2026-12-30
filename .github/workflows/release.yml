@@ -48,6 +48,12 @@ jobs:
             throw "Tag mismatch: expected '$expected' from Cargo.toml, got '$env:TAG'."
           }
       - run: rustup toolchain install 1.100.0 --profile minimal --no-self-update && rustup default 1.100.0
+      - name: No update stand-in in a release build
+        shell: pwsh
+        run: |
+          if ($null -ne $env:LLM_MESH_UPDATE_URL) {
+            throw "LLM_MESH_UPDATE_URL is set: a release must not be built with an update stand-in."
+          }
       - run: cargo build --release --locked -p llm_mesh
       - name: Self-check the built program
         shell: pwsh
@@ -109,6 +115,13 @@ jobs:
       - run: apt-get update && apt-get install -y --no-install-recommends gcc g++ pkg-config libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev ca-certificates curl python3
       - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
       - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: No update stand-in in a release build
+        shell: bash
+        run: |
+          if [ "${LLM_MESH_UPDATE_URL+x}" = x ]; then
+            echo "LLM_MESH_UPDATE_URL is set: a release must not be built with an update stand-in." >&2
+            exit 1
+          fi
       - run: cargo build --release --locked -p llm_mesh
       - run: bash tools/linux-archive.sh "$TAG"
         env:
@@ -122,8 +135,116 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows-server:
+    needs: [windows]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal --no-self-update && rustup default 1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows-server
+      - name: No update stand-in in a release build
+        shell: pwsh
+        run: |
+          if ($null -ne $env:LLM_MESH_UPDATE_URL) {
+            throw "LLM_MESH_UPDATE_URL is set: a release must not be built with an update stand-in."
+          }
+      - run: cargo build --release --locked -p llm_mesh --no-default-features --bin llm-mesh-server
+      - name: Self-check the server
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = $env:TAG.Substring(1)
+          $exe = 'target/release/llm-mesh-server.exe'
+          $text = (& $exe --self-check | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $text -cne $expected) {
+            throw "Self-check mismatch: expected exit code 0 and version '$expected', got exit code $LASTEXITCODE and '$text'."
+          }
+      - run: python tools/licenses.py --no-default-features licenses.txt
+      - name: Zip, check and upload the server
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = "llm-mesh-server-$env:TAG-windows-x64.zip"
+          Compress-Archive -Path target/release/llm-mesh-server.exe, licenses.txt -DestinationPath $zip
+          "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip`n" | Set-Content "$zip.sha256" -NoNewline
+          $env:LLM_MESH_SERVER_ARCHIVE = (Resolve-Path $zip).Path
+          cargo test --release --locked -p llm_mesh --no-default-features --lib a_real_server_archive_opens -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release upload $env:TAG $zip "$zip.sha256"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  linux-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # gcc only recommends libc6-dev; linking needs its crt1.o.
+      - run: apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev binutils ca-certificates curl python3
+      - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-linux-server
+      - name: No update stand-in in a release build
+        shell: bash
+        run: |
+          if [ "${LLM_MESH_UPDATE_URL+x}" = x ]; then
+            echo "LLM_MESH_UPDATE_URL is set: a release must not be built with an update stand-in." >&2
+            exit 1
+          fi
+      - run: cargo build --release --locked -p llm_mesh --no-default-features --bin llm-mesh-server
+      - name: Self-check the server
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="${TAG#v}"
+          if ! actual=$(./target/release/llm-mesh-server --self-check); then
+            echo "Self-check failed: the program ended with an error." >&2
+            exit 1
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo "Self-check mismatch: expected exit code 0 and version '$expected', got '$actual'." >&2
+            exit 1
+          fi
+      - run: bash tools/server-archive.sh "$TAG"
+        env:
+          TAG: ${{ github.ref_name }}
+      - name: The archive opens in the updater
+        shell: bash
+        run: |
+          archive=$(ls llm-mesh-server-*.tar.gz)
+          LLM_MESH_SERVER_ARCHIVE="$PWD/$archive" cargo test --release --locked -p llm_mesh --no-default-features --lib a_real_server_archive_opens -- --ignored
+      - uses: actions/upload-artifact@v7
+        with:
+          name: llm-mesh-server-linux
+          path: |
+            llm-mesh-server-*.tar.gz
+            llm-mesh-server-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   linux-release:
-    needs: [windows, linux]
+    needs: [windows, linux, windows-server, linux-server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -132,6 +253,9 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: llm-mesh-linux
+      - uses: actions/download-artifact@v8
+        with:
+          name: llm-mesh-server-linux
       - name: Upload to the draft release
         env:
           GH_TOKEN: ${{ github.token }}

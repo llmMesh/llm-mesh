@@ -441,6 +441,47 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a real server archive: set LLM_MESH_SERVER_ARCHIVE"]
+    fn a_real_server_archive_opens() {
+        let path = std::env::var_os("LLM_MESH_SERVER_ARCHIVE")
+            .map(std::path::PathBuf::from)
+            .expect("LLM_MESH_SERVER_ARCHIVE is set");
+        let name = path.file_name().and_then(OsStr::to_str).expect("the archive's name");
+        let version_text = name
+            .strip_prefix("llm-mesh-server-v")
+            .and_then(|rest| rest.split('-').next())
+            .expect("llm-mesh-server-v<version>-<system>");
+        let version: Version = version_text.parse().expect("the version in the archive's name");
+        let archive = std::fs::read(&path).expect("read the archive");
+        let release = Release {
+            version,
+            size: archive.len() as u64,
+            sha256: Sha256::digest(&archive).into(),
+        };
+        let package = open(&archive, &release, Program::Server).expect("the updater opens the archive");
+        assert!(!package.program.is_empty(), "the archive holds the program");
+        assert!(package.licenses.is_some(), "the archive holds licenses.txt");
+
+        #[cfg(target_os = "windows")]
+        {
+            let mut zip = ZipArchive::new(Cursor::new(&archive[..])).expect("a zip");
+            let program = OsStr::new("llm-mesh-server.exe");
+            for index in 0..zip.len() {
+                let file = zip.by_index(index).expect("a zip entry");
+                let name = file.name().expect("the name of a zip entry");
+                assert!(
+                    crate::server::is_allowed_name(program, OsStr::new(name.as_ref())),
+                    "the Windows zip holds {name}, which service install does not allow"
+                );
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert!(archive.starts_with(&[0x1f, 0x8b]), "a gzip archive");
+        }
+    }
+
+    #[test]
     fn a_tar_over_200_mb_or_unpacking_past_400_mb_is_refused() {
         assert_eq!(MAX_PROGRAM, 200 * 1024 * 1024);
         assert_eq!(MAX_STREAM, 400 * 1024 * 1024);

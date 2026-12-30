@@ -419,7 +419,7 @@ fn config_dir_from_command_line(line: &OsStr) -> Option<PathBuf> {
 }
 
 /// Whether an entry in the program's folder may be there.
-fn is_allowed_name(program_name: &OsStr, name: &OsStr) -> bool {
+pub(crate) fn is_allowed_name(program_name: &OsStr, name: &OsStr) -> bool {
     let Some(name) = name.to_str() else { return false };
     let lower = name.to_ascii_lowercase();
     if lower == "licenses.txt" || lower == "config" || lower.starts_with("readme") {
