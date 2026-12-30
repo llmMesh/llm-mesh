@@ -11,7 +11,7 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor}
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use super::choose::compared;
+use super::model_name::wide_key;
 
 /// How much of a `prompt` counts, in characters. In a shorter one nothing tells the beginning from
 /// what is added later.
@@ -28,7 +28,7 @@ impl Fingerprint {
     pub fn of(path: &str, body: &[u8], model: &str) -> Option<Self> {
         let body: Body = object(str::from_utf8(body).ok()?.trim_ascii_start())?;
         let mut beginning = Beginning(Sha256::new());
-        beginning.add(Piece::Model, &compared(model));
+        beginning.add(Piece::Model, &wide_key(model));
         match path {
             "/v1/chat/completions" => beginning.add_messages(body.messages?)?,
             "/v1/messages" => {
@@ -450,7 +450,7 @@ mod tests {
         let prompt = |last: &str| print(COMPLETIONS, &json!({"prompt": "é".repeat(1023) + last}));
         all_different(&[prompt("a"), prompt("b")]);
 
-        // Only the model's name, compared as everywhere, and the beginning count.
+        // Only the model's name, at the wide level so another spelling keeps the conversation.
         let mut more = body.clone();
         more["tools"] = json!([{"type": "function", "function": {"name": "look"}}]);
         more["temperature"] = json!(0.5);
@@ -461,6 +461,7 @@ mod tests {
             print(CHAT, &more),
             Fingerprint::of(CHAT, text.as_bytes(), " qwen 2B ").unwrap(),
             Fingerprint::of(CHAT, text.as_bytes(), "Qwen 2b").unwrap(),
+            Fingerprint::of(CHAT, text.as_bytes(), "qwen-2b-Q4_K_M").unwrap(),
         ]);
     }
 

@@ -2,6 +2,17 @@
 
 Current work, in order. Milestone definitions and their "done when" checks live in PLAN.md.
 
+## Issue #9 — Same model under different names
+
+- [x] A small pure module (`src/proxy/model_name.rs`) for exact, near (a last `:<digits>` copy)
+      and wide names: folder, `.gguf`/`:latest`, separators, trailing format/quantization, and
+      joining a letter to a following digit; no model-family list and no dependency.
+- [x] Routing chooses by near and wide names: own engine near first, then own loaded wide before
+      a member, then a member wide, then own wide unloaded; `for_member` and `at_home` agree;
+      conversations use the wide name; `is_untrimmed` stays strict; lists stay exact.
+- [x] Engine gets its own id, member gets its own name in header and body; tests for the name
+      table, routing choices and proxy names; `routing.md` and PLAN row updated.
+
 ## Settings folder beside the program (GitHub issue #3)
 
 - [x] The app with a window takes `--config-dir PATH`, else `LLM_MESH_CONFIG_DIR`, else `config` beside the

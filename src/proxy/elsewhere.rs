@@ -14,6 +14,7 @@ use tokio::task::yield_now;
 use tokio::time::{Instant, timeout};
 
 use super::answer::{Pieces, Taken};
+use super::body::with_model;
 use super::choose::{Choice, NoChoice, Own, Wish, at_home, choose};
 use super::contract::{Asker, NotReached, Outcome, RequestId, Server};
 use super::conversation::Fingerprint;
@@ -59,7 +60,7 @@ pub async fn elsewhere(
     // One that is too long for members just stays.
     let may_leave = body.len() <= wire::MAX_BODY;
     let wish = Wish { model: asked, is_untrimmed, may_leave, ..Wish::default() };
-    // The model that members are to answer with is settled here once, for all tries.
+    // A model is settled here once, for all tries, if the request leaves the choice open.
     let model = match settle(app, path.is_some(), &wish) {
         Ok(Choice::Here(own)) => return Ok(Went::Here(own)),
         Ok(Choice::Member { model, .. }) => model,
@@ -76,7 +77,10 @@ pub async fn elsewhere(
         head,
         path,
         body,
-        model,
+        // What was asked for, not the first member's name for it: by that one, a model here that
+        // is not loaded could look closer than it is, and be loaded for nothing.
+        model: asked.map_or(model, Into::into),
+        named: asked.is_some(),
         conversation,
         kept: None,
         tried: Vec::new(),
@@ -111,9 +115,11 @@ struct Tries<'a> {
     head: &'a request::Parts,
     /// One of `wire::GENERATION_PATHS`.
     path: &'static str,
-    /// Every try sends this one, and none a copy.
+    /// Every try sends this one, or a copy with the member's own name for the model.
     body: &'a Bytes,
     model: String,
+    /// The request named a model, so a member's own name is written into its body too.
+    named: bool,
     conversation: Conversation,
     /// Where it waits here if the members fail, from the moment at which it goes to one instead of
     /// waiting here. It is aside, and given up when a member's answer has begun.
@@ -325,7 +331,19 @@ impl Tries<'_> {
         let stream = sent.open().await.map_err(|NotReached| Failure::default())?;
         // At once, for at the next `await` the client may have left.
         report.reached();
-        let request = member_request(self.path, &self.head.headers, model, self.body.clone());
+        // A member, and older versions of the app, compare the model in the header and in the
+        // body strictly: both carry this member's own name for it.
+        let body = if self.named {
+            let changed = with_model(self.body, model).map_err(|_| Failure::default())?;
+            if changed.as_ptr() == self.body.as_ptr() {
+                changed
+            } else {
+                self.app.bodies.instead(self.body.clone(), changed.into())
+            }
+        } else {
+            self.body.clone()
+        };
+        let request = member_request(self.path, &self.head.headers, model, body);
         let answer = ask(stream, request).await;
         let (mut head, mut pieces) = answer.map_err(|_| Failure::default())?;
         // A change of protocol is the only answer of this kind that hyper does not skip. There is

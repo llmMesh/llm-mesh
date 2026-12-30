@@ -640,3 +640,28 @@ fn stop_does_not_wait_for_what_cannot_be_broken_off() {
     stopped.expect("stop returns");
     client.assert_closed();
 }
+
+#[test]
+fn the_engine_gets_its_own_id_when_the_asked_name_is_near_or_wide() {
+    let engine = StandIn::whole();
+    let its_id = "its/own-id";
+    let model = Listed {
+        id: its_id.into(),
+        name: "gemma-3-27b".into(),
+        loaded: Loaded::Yes,
+        is_embedding: false,
+    };
+    let rig = Rig::with(vec![super::engine(1, engine.port, vec![model])], LIMITS);
+    // A machine in a network compares names more widely; without a link they stay strict.
+    let _members = rig.members();
+    let asked = ["gemma3:27b", "google/gemma-3-27b:2", "gemma-3-27b-Q4_K_M"];
+    for name in asked {
+        assert_eq!(rig.ask(&json!({"model": name}).to_string()).status, 200, "{name}");
+    }
+    let bodies = engine.bodies();
+    assert_eq!(bodies.len(), asked.len());
+    for (name, body) in asked.into_iter().zip(bodies) {
+        let sent: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(sent["model"], its_id, "{name}");
+    }
+}
