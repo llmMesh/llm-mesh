@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use super::args::{KeyFrom, Order};
 use super::control::{self, NotSent, Request, Secret};
-use super::folder;
 use crate::instance::{self, Holder};
+use crate::settings_folder as folder;
 
 /// How long a command waits for its answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);

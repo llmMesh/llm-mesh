@@ -149,6 +149,7 @@ fn desk_at(start: Instant, configure: impl FnOnce(&mut UpdateSetup)) -> Desk {
         look_for_updates: true,
         failed_update: None,
         after: None,
+        restart_config_dir: None,
         times: Times::APP,
         now: start,
     };

@@ -289,6 +289,10 @@ fn harness_in_at(
     };
     let mut deps = CoreDeps {
         config_path: config_path(&temp),
+        settings_folder: SettingsFolder {
+            path: config_path(&temp).parent().unwrap().to_path_buf(),
+            fallback: None,
+        },
         config: Some(config.clone()),
         config_set_aside: None,
         defaults: config,
@@ -317,6 +321,7 @@ fn harness_in_at(
         restart: RestartCell::default(),
         has_started: HasStarted::default(),
         after: None,
+        restart_config_dir: None,
         update_times: Times {
             first_check: Duration::from_secs(3600),
             check_every: Duration::from_secs(3600),

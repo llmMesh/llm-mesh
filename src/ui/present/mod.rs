@@ -287,6 +287,17 @@ impl SettingsText {
 pub const PORT_MAPPING_HINT: &str =
     "Helps others reach this machine directly; your networks reconnect when you save a change.";
 
+/// What the Settings page says beside the settings folder.
+pub const SETTINGS_FOLDER_WARNING: &str =
+    "Keep this folder private: it holds your network codes, engine keys and this machine's identity. Don't share it, or the app together with it.";
+
+/// Why the settings are in the per-user folder instead of beside the program.
+pub fn settings_fallback(reason: &str) -> String {
+    format!(
+        "The folder beside the program can't be used, so the settings are in your user folder. {reason}"
+    )
+}
+
 /// The port typed, or 0, which the core rejects with its message about ports.
 fn parse_port(text: &str) -> u16 {
     text.trim().parse().unwrap_or(0)

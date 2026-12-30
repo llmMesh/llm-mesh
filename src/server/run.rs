@@ -13,7 +13,6 @@ use futures::StreamExt;
 
 use super::answer::{Stage, Steering};
 use super::control;
-use super::folder;
 use super::stop::StopSignal;
 use super::texts;
 use super::update;
@@ -26,6 +25,7 @@ use crate::instance;
 use crate::machine::{self, Outside, StartUpdate, USUAL_PORTS};
 use crate::network;
 use crate::proxy::Gate;
+use crate::settings_folder as folder;
 use crate::update::replace::Place;
 use crate::update::Version;
 
@@ -292,6 +292,8 @@ fn run_service_with(
     let has_started = HasStarted::default();
     let outside = Outside {
         config_dir: dir.clone(),
+        settings_fallback: None,
+        restart_config_dir: None,
         defaults,
         engine_ports: USUAL_PORTS.into(),
         start_node: Box::new(network::life::on_public_net),

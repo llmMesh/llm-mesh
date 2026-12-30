@@ -4,10 +4,7 @@ mod answer;
 mod args;
 mod ask;
 mod control;
-mod folder;
 mod hand_over;
-#[cfg(windows)]
-mod rights;
 mod run;
 mod service;
 #[cfg(all(windows, test))]

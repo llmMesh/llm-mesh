@@ -22,19 +22,28 @@ pub(super) fn show() {
 
 /// Tells the user that a server runs with the settings that this copy was started with.
 pub(crate) fn server_in_use() {
-    if !in_time(LIMIT, || server_notification().show()) {
-        eprintln!("ui: the notification that the server uses these settings was not shown");
+    show_problem(SERVER_IN_USE.to_owned());
+}
+
+/// Tells the user why the app cannot use its settings folder.
+pub(crate) fn settings_problem(reason: String) {
+    show_problem(reason);
+}
+
+fn show_problem(text: String) {
+    if !in_time(LIMIT, move || problem_notification(&text).show()) {
+        eprintln!("ui: the notification that the app cannot use its settings folder was not shown");
     }
 }
 
-/// The notification that a server has the settings folder.
-fn server_notification() -> Notification {
+/// The notification that says what has the settings folder.
+fn problem_notification(body: &str) -> Notification {
     let mut notification = Notification::new();
     notification
         .appname(app_name::DISPLAY)
         .icon(app_name::DIR_UNIX)
         .summary(app_name::DISPLAY)
-        .body(SERVER_IN_USE)
+        .body(body)
         .urgency(Urgency::Critical);
     notification
 }
@@ -80,7 +89,7 @@ mod tests {
 
     #[test]
     fn the_server_notification_has_the_sentence() {
-        let notification = server_notification();
+        let notification = problem_notification(SERVER_IN_USE);
         assert_eq!(notification.summary, app_name::DISPLAY);
         assert_eq!(notification.body, SERVER_IN_USE);
         assert!(notification.hints.contains(&Hint::Urgency(Urgency::Critical)));

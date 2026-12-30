@@ -4,6 +4,7 @@ mod engines;
 mod network;
 mod update;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -22,9 +23,10 @@ use crate::core::CoreHandle;
 use crate::core::state::{
     Activity, AskedBy, Command, EndpointState, EngineEntry, EngineRunning, KnownRelease,
     ModelShown, Notice, PortProblem, RequestRow, RequestState, ServedBy, Settings,
-    SettingsError, SettingsField, Snapshot, TimeOfDay, UpdateLine, UpdateView,
+    SettingsError, SettingsField, SettingsFolder, Snapshot, TimeOfDay, UpdateLine, UpdateView,
 };
 use crate::engines::EngineId;
+use crate::ui::present;
 use crate::update::Version;
 
 /// A window on a stand-in for the core.
@@ -280,6 +282,16 @@ fn with_an_update(snapshot: Snapshot) -> Snapshot {
 
 fn first_run() -> Snapshot {
     Snapshot { first_run: true, ..stopped() }
+}
+
+fn with_settings_folder(path: &str, fallback: Option<&str>) -> Snapshot {
+    Snapshot {
+        settings_folder: SettingsFolder {
+            path: PathBuf::from(path),
+            fallback: fallback.map(str::to_owned),
+        },
+        ..stopped()
+    }
 }
 
 fn completes_with(name: &str) -> Command {
@@ -763,6 +775,67 @@ fn the_tiles_are_as_high_as_on_this_machine(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn settings_shows_where_the_folder_is_and_opens_it(cx: &mut TestAppContext) {
+    let path = "D:/llm-mesh/config";
+    let (app, cx) = settings_page(with_settings_folder(path, None), cx);
+    assert!(shows(path, cx));
+    assert!(shows(present::SETTINGS_FOLDER_WARNING, cx));
+    assert!(is_there("open-folder", cx));
+    assert!(cx.debug_bounds("settings-folder-fallback").is_none());
+    click("open-folder", cx);
+    assert_eq!(cx.opened_path(), Some(PathBuf::from(path)));
+
+    let reason = "Cannot use the settings folder D:/llm-mesh/config: it is not a folder.";
+    let sentence = present::settings_fallback(reason);
+    app.publish(with_settings_folder(path, Some(reason)), cx);
+    assert!(shows(&sentence, cx));
+    assert!(is_there("settings-folder-fallback", cx));
+    app.publish(with_settings_folder(path, None), cx);
+    assert!(!shows(&sentence, cx));
+    assert!(!is_there("settings-folder-fallback", cx));
+}
+
+#[gpui::test]
+fn a_double_click_on_open_folder_opens_nothing(cx: &mut TestAppContext) {
+    let path = "D:/llm-mesh/config";
+    let (_app, cx) = settings_page(with_settings_folder(path, None), cx);
+    nth_click("open-folder", 2, cx);
+    assert_eq!(cx.opened_path(), None);
+    click("open-folder", cx);
+    assert_eq!(cx.opened_path(), Some(PathBuf::from(path)));
+}
+
+#[gpui::test]
+fn the_settings_folder_section_fits_the_narrowest_window(cx: &mut TestAppContext) {
+    let path = "C:/Users/someone/apps/a very long folder name/another long folder name/llm-mesh/config";
+    let reason = "Cannot use the settings folder beside the program: permission denied.";
+    let (_app, cx) = settings_page(with_settings_folder(path, Some(reason)), cx);
+    cx.simulate_resize(size(px(theme::WINDOW_MIN_SIZE.0), px(theme::WINDOW_MIN_SIZE.1)));
+    for _ in 0..4 {
+        scroll(-1000.0, cx);
+    }
+    let page = cx.debug_bounds("page").unwrap();
+    let right = page.right() - px(theme::CONTENT_PADDING);
+    for id in [
+        "settings-folder-path",
+        "settings-folder-warning",
+        "settings-folder-fallback",
+        "open-folder",
+    ] {
+        let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
+        assert!(bounds.right() <= right, "{id}: {bounds:?} in {page:?}");
+        assert!(inside(bounds, page), "{id}: {bounds:?} is outside {page:?}");
+    }
+    assert!(shows(path, cx));
+    assert!(shows(&present::settings_fallback(reason), cx));
+    assert!(
+        cx.debug_bounds("settings-folder-path").unwrap().size.height
+            > px(theme::STATUS_ROW_HEIGHT),
+        "the long path did not wrap"
+    );
+}
+
+#[gpui::test]
 fn save_sends_what_the_fields_say(cx: &mut TestAppContext) {
     let (app, cx) = settings_page(stopped(), cx);
     fill("display-name", "Bea", cx);
@@ -1053,6 +1126,19 @@ fn in_view(id: &'static str, cx: &mut VisualTestContext) -> bool {
     inside(cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}")), page)
 }
 
+/// Scrolls to the end, then back up until *Save* is on the page: the settings folder section below
+/// it is taller than a low window.
+fn scroll_to_save(cx: &mut VisualTestContext) {
+    scroll(-1000.0, cx);
+    for _ in 0..200 {
+        if in_view("save", cx) {
+            return;
+        }
+        scroll(10.0, cx);
+    }
+    panic!("Save never came into view");
+}
+
 /// *Save* is at the end of the form, where the note under a field can be out of view.
 #[gpui::test]
 fn a_rejected_save_brings_its_field_into_view(cx: &mut TestAppContext) {
@@ -1061,10 +1147,10 @@ fn a_rejected_save_brings_its_field_into_view(cx: &mut TestAppContext) {
     let mut count = 0;
     for (field, id, note) in FIELDS {
         app.publish(stopped_after(count), cx);
-        // By keyboard, so that *Save* has the focus.
-        press("ctrl-1 ctrl-4 shift-tab", cx);
+        // By keyboard, past *Open folder*, so that *Save* has the focus.
+        press("ctrl-1 ctrl-4 shift-tab shift-tab", cx);
         for time in ["first", "second"] {
-            scroll(-1000.0, cx);
+            scroll_to_save(cx);
             assert!(in_view("save", cx) && !in_view(id, cx));
             app.sent();
             press("enter", cx);
@@ -1074,7 +1160,7 @@ fn a_rejected_save_brings_its_field_into_view(cx: &mut TestAppContext) {
             assert!(in_view(id, cx) && in_view(note, cx), "{id}, the {time} time");
         }
         // From then on the user scrolls, whatever else happens.
-        scroll(-1000.0, cx);
+        scroll_to_save(cx);
         let save = cx.debug_bounds("save").unwrap();
         let mut news = rejected_for_the(count, field);
         news.activity.queued = 1;
