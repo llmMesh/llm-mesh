@@ -9,7 +9,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use mesh_net::wire::PeerStatus;
 
 use crate::config::{Config, Loaded};
-use crate::core::state::{HasStarted, RestartCell, Snapshot, TimeOfDay};
+use crate::core::state::{HasStarted, RestartCell, SettingsFolder, Snapshot, TimeOfDay};
 use crate::core::updates::Times;
 use crate::core::{self, AtWork, CoreDeps, CoreHandle, Inbox};
 use crate::engines::{self, Address, Engine, EngineControl, Leads, LookupId, News};
@@ -38,6 +38,10 @@ pub type StartUpdate =
 pub struct Outside {
     /// The settings folder.
     pub config_dir: PathBuf,
+    /// Why the per-user folder is used instead of the one beside the program.
+    pub settings_fallback: Option<String>,
+    /// The `--config-dir` given, to pass on to the next program after an update.
+    pub restart_config_dir: Option<PathBuf>,
     /// Values shown on first run.
     pub defaults: Config,
     /// The ports of this computer at which engines are looked for.
@@ -61,6 +65,8 @@ pub struct Outside {
 pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc<Snapshot>>) {
     let Outside {
         config_dir,
+        settings_fallback,
+        restart_config_dir,
         defaults,
         engine_ports,
         start_node,
@@ -119,6 +125,8 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         None => None,
     };
     let news = inbox.node_sink();
+    let settings_folder =
+        SettingsFolder { path: config_dir.clone(), fallback: settings_fallback };
     let networks_path = config_dir.join("networks.json");
     let keys_path = config_dir.join("engine-keys.json");
     let lan_key_path = config_dir.join("lan-key.json");
@@ -136,6 +144,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
 
     let deps = CoreDeps {
         config_path,
+        settings_folder,
         config,
         config_set_aside,
         defaults,
@@ -158,6 +167,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         restart,
         has_started,
         after,
+        restart_config_dir,
         update_times: Times::APP,
     };
     core::spawn(deps, inbox)

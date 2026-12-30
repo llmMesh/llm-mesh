@@ -2,6 +2,19 @@
 
 Current work, in order. Milestone definitions and their "done when" checks live in PLAN.md.
 
+## Settings folder beside the program (GitHub issue #3)
+
+- [x] The app with a window takes `--config-dir PATH`, else `LLM_MESH_CONFIG_DIR`, else `config` beside the
+      program's real place, prepared private as the server does. The per-user folder is the fallback only when
+      the default folder cannot be used; a chosen folder that cannot be used stops the app with the reason.
+- [x] Settings shows the folder, its warning, the fallback reason when there is one and *Open folder*. The app
+      puts `KEEP PRIVATE.txt` in a folder it makes beside itself.
+- [x] `Restart` passes a chosen `--config-dir` on to the new program and to the old one when it is brought back.
+- [ ] Seen for real on Windows and on Linux with the window.
+- [ ] The notes of the next release must say that the app starts anew after this update, without its networks: to keep
+      them, close the app and copy the content of the old folder into `config`.
+- [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
+
 ## Done — UI remake design
 
 - [x] Settle the visual style: sidebar dashboard, Paper.
@@ -149,8 +162,10 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [x] Task 10: seen for real on Windows, with the window, and once against the real GitHub: `reports/Update checks.md`.
   - [x] An update to a published release: a copy that called itself 0.1.9 installed the real 0.2.0 from GitHub on Windows 10,
         and Windows did not warn: `reports/Update checks.md`.
-  - [ ] The first update that also starts from a published release, 0.2.0 to the next, and one on Windows 11. Raise the
-        version in `Cargo.toml` before the tag; the workflow refuses another one.
+  - [x] 0.4.0 is published on 2026-12-30; all four downloads were checked. The published 0.3.0 server updated itself
+        to it on Windows 10 and Linux, and the owner updated the app with a window to 0.4.0 with its *Update* button
+        and it went well. The first update that starts from a published release is done.
+  - [ ] One update on Windows 11. Raise the version in `Cargo.toml` before the tag; the workflow refuses another one.
   - [x] The picture of Settings (`site/src/assets/settings.png`), taken again with *Look for new versions*, and once more without the
         switch for busy machines (2026-12-30).
   - [x] 0.2.0 is published (2026-12-29), for Windows and Linux, with the notes of `docs/releases/0.2.0.md`. Both downloads were

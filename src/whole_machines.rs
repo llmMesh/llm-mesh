@@ -174,6 +174,8 @@ impl Machine {
         let gate = Gate::default();
         let outside = Outside {
             config_dir,
+            settings_fallback: None,
+            restart_config_dir: None,
             defaults: config.clone(),
             engine_ports: engine_ports(config.port),
             start_node: Box::new(move |identity, with| {
@@ -228,6 +230,8 @@ impl Machine {
         let gate = Gate::default();
         let outside = Outside {
             config_dir,
+            settings_fallback: None,
+            restart_config_dir: None,
             defaults: config.clone(),
             engine_ports: Vec::new(),
             start_node: Box::new(move |identity, with| {

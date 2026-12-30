@@ -636,5 +636,8 @@ fn anna_never_reads_a_path_of_ben_s() {
     let line = status.piece().unwrap().unwrap();
     assert!(line.contains(MODEL), "{line}");
     assert_clean("Ben's status", &(head + &line));
-    assert_clean("what Anna's app knows", &format!("{:?}", a.latest()));
+    let mut known = Snapshot::clone(&a.latest());
+    // Her own folder, which she may read.
+    known.settings_folder.path = "her own".into();
+    assert_clean("what Anna's app knows", &format!("{known:?}"));
 }

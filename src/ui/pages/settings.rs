@@ -1,8 +1,9 @@
 //! "Settings": the form for the saved settings.
 
 use gpui::{
-    AnyElement, App, AppContext, Context, Div, Entity, InteractiveElement, IntoElement,
-    ParentElement, Styled, Subscription, Window, div, px,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, InteractiveElement,
+    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Subscription, Window,
+    accesskit::Role, div, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Disableable,
@@ -18,7 +19,7 @@ use crate::ui::app::AppView;
 use crate::ui::present::{self, SettingsText};
 use crate::ui::shell::bring_into_view;
 use crate::ui::theme;
-use crate::ui::widgets::{Field, button, field_hint, label, sends};
+use crate::ui::widgets::{Field, button, field_hint, label, section_label, sends};
 
 /// The text being edited. Lives as long as the window, so edits survive a page switch.
 pub struct SettingsForm {
@@ -177,7 +178,61 @@ pub fn content(view: &AppView, cx: &mut Context<AppView>) -> AnyElement {
             ),
         )
         .children(known.map(|known| settings_update(&known, cx)))
+        .child(settings_folder(view, cx))
         .into_any_element()
+}
+
+/// Below the rest: where the settings are kept, and how to open the folder.
+fn settings_folder(view: &AppView, cx: &mut Context<AppView>) -> impl IntoElement + use<> {
+    let folder = &view.snapshot.settings_folder;
+    let path = present::PathText::new("", &folder.path, "");
+    let text_style = |element: gpui::Stateful<Div>, cx: &Context<AppView>| {
+        element
+            .w_full()
+            .min_w_0()
+            .text_size(px(theme::TEXT_SECONDARY))
+            .line_height(relative(1.35))
+            .text_color(cx.theme().muted_foreground)
+    };
+    v_flex()
+        .debug_selector(|| "settings-folder".into())
+        .w_full()
+        .min_w_0()
+        .gap(px(theme::SPACE_XS))
+        .child(section_label("settings-folder-title", "Settings folder", cx))
+        .child(
+            div()
+                .id("settings-folder-path")
+                .debug_selector(|| "settings-folder-path".into())
+                .role(Role::Label)
+                .aria_label(path.plain)
+                .w_full()
+                .min_w_0()
+                .text_size(px(theme::TEXT_SECONDARY))
+                .line_height(relative(1.35))
+                .child(path.shown),
+        )
+        .child(
+            text_style(label("settings-folder-warning", present::SETTINGS_FOLDER_WARNING), cx)
+                .text_color(cx.theme().warning),
+        )
+        .children(folder.fallback.as_ref().map(|reason| {
+            text_style(
+                label("settings-folder-fallback", present::settings_fallback(reason)),
+                cx,
+            )
+        }))
+        .child(
+            h_flex().child(
+                button("open-folder", "Open folder").on_click(cx.listener(
+                    |view, click: &ClickEvent, _, cx| {
+                        if click.click_count() < 2 {
+                            cx.open_with_system(&view.snapshot.settings_folder.path);
+                        }
+                    },
+                )),
+            ),
+        )
 }
 
 /// Below *Save*: what is known of a newer version, and what can be done about it.

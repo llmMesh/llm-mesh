@@ -2,6 +2,7 @@
 //! the program is replaced. What it does not know is asked of the update thread, which tells the
 //! core through the inbox.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,8 @@ pub struct UpdateSetup {
     pub look_for_updates: bool,
     pub failed_update: Option<String>,
     pub after: Option<After>,
+    /// The `--config-dir` given, to pass on after an update.
+    pub restart_config_dir: Option<PathBuf>,
     pub times: Times,
     pub now: Instant,
 }
@@ -58,6 +61,7 @@ pub struct Updates {
     own: OwnStatus,
     restart: RestartCell,
     has_started: HasStarted,
+    restart_config_dir: Option<PathBuf>,
     running: Version,
     look_for_updates: bool,
     /// The first run is over.
@@ -133,6 +137,7 @@ impl Updates {
             own: setup.own,
             restart: setup.restart,
             has_started: setup.has_started,
+            restart_config_dir: setup.restart_config_dir,
             running,
             look_for_updates: setup.look_for_updates,
             is_on: !setup.first_run,
@@ -274,6 +279,7 @@ impl Updates {
                     from: self.running,
                     to: version,
                     ended_well: false,
+                    config_dir: self.restart_config_dir.clone(),
                 };
                 *lock(&self.restart) = Some(restart);
                 self.waiting_awake = Duration::ZERO;

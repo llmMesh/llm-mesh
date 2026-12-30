@@ -16,6 +16,9 @@ mod private_file;
 mod proxy;
 mod run_out;
 mod server;
+mod settings_folder;
+#[cfg(windows)]
+mod rights;
 #[allow(dead_code)] // parked, no milestone
 mod tunnel;
 #[cfg(feature = "window")]

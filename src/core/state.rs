@@ -422,6 +422,14 @@ pub enum UpdateLine {
     Updated { version: Version },
 }
 
+/// Where the settings are kept, and why they are not beside the program, if they are not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsFolder {
+    pub path: PathBuf,
+    /// Why the folder beside the program could not be used, when the per-user folder is.
+    pub fallback: Option<String>,
+}
+
 /// A restart that waits for the window and the core of this copy to end.
 pub type RestartCell = Arc<Mutex<Option<Restart>>>;
 
@@ -461,6 +469,7 @@ pub struct Snapshot {
     /// How many saves were rejected since the launch. Tells a rejection from the one before it that
     /// has the same words.
     pub rejected_saves: u32,
+    pub settings_folder: SettingsFolder,
     pub notices: Vec<Notice>,
     pub activity: Activity,
     pub network: NetworkView,
@@ -488,6 +497,7 @@ impl Snapshot {
             },
             settings_error: None,
             rejected_saves: 0,
+            settings_folder: SettingsFolder { path: PathBuf::from("D:/cfg"), fallback: None },
             notices: Vec::new(),
             activity: Activity::default(),
             network: NetworkView { sharing: true, ..Default::default() },

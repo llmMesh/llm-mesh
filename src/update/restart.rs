@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -213,6 +213,8 @@ pub struct Restart {
     pub from: Version,
     pub to: Version,
     pub ended_well: bool,
+    /// The `--config-dir` given, passed on to the new program and to the old one.
+    pub config_dir: Option<PathBuf>,
 }
 
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
@@ -227,6 +229,9 @@ impl Restart {
     fn watch(self, within: Duration) -> Option<Child> {
         let mut command = Command::new(&self.place.program);
         command.arg("--updated-from").arg(self.from.to_string());
+        if let Some(dir) = &self.config_dir {
+            command.arg("--config-dir").arg(dir);
+        }
         command.stdin(Stdio::null());
         if self.ended_well {
             command.stdout(Stdio::piped());
@@ -289,6 +294,9 @@ impl Restart {
         };
         let mut command = Command::new(program);
         command.arg("--update-failed").arg(self.to.to_string());
+        if let Some(dir) = &self.config_dir {
+            command.arg("--config-dir").arg(dir);
+        }
         command.stdin(Stdio::null());
         command.stdout(Stdio::null());
         no_console(&mut command);
@@ -644,8 +652,14 @@ mod tests {
         );
         let new_bytes = fs::read(&setup.program).unwrap();
         let old_bytes = fs::read(&setup.old).unwrap();
-        Restart { place: setup.place.clone(), from: v("0.2.0"), to: v("0.3.0"), ended_well: true }
-            .go();
+        Restart {
+            place: setup.place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        }
+        .go();
         wait_args(&setup.dir.join("new.txt"), &["--updated-from", "0.2.0"]);
         wait_no_children();
         assert_eq!(fs::read(&setup.program).unwrap(), new_bytes);
@@ -662,8 +676,13 @@ mod tests {
         let setup = setup(&temp, &new_lines, &[log_args("old.txt"), exit(0)]);
         let new_bytes = fs::read(&setup.program).unwrap();
         let old_bytes = fs::read(&setup.old).unwrap();
-        let restart =
-            Restart { place: setup.place.clone(), from: v("0.2.0"), to: v("0.3.0"), ended_well: true };
+        let restart = Restart {
+            place: setup.place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        };
         let begun = Instant::now();
         let child = restart.watch(Duration::from_secs(30));
         let elapsed = begun.elapsed();
@@ -693,6 +712,7 @@ mod tests {
                 from: v("0.2.0"),
                 to: v("0.3.0"),
                 ended_well: true,
+                config_dir: None,
             }
             .go();
             wait_args(&setup.dir.join("new.txt"), &["--updated-from", "0.2.0"]);
@@ -714,7 +734,14 @@ mod tests {
         let place = Place::of(program);
         fs::write(&place.old, b"the old program").unwrap();
         let old_bytes = fs::read(&place.old).unwrap();
-        Restart { place: place.clone(), from: v("0.2.0"), to: v("0.3.0"), ended_well: true }.go();
+        Restart {
+            place: place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        }
+        .go();
         assert_eq!(fs::read(&place.program).unwrap(), old_bytes);
         assert!(!place.old.exists());
         wait_no_children();
@@ -739,8 +766,13 @@ mod tests {
             fs::create_dir_all(&place.program).unwrap();
             fs::write(place.program.join("in the way"), "x").unwrap();
         }
-        let restart =
-            Restart { place: place.clone(), from: v("0.2.0"), to: v("0.3.0"), ended_well: true };
+        let restart = Restart {
+            place: place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        };
         restart.bring_back(Duration::from_millis(300));
         wait_args(&dir.join("old.txt"), &["--update-failed", "0.3.0"]);
         assert_eq!(fs::read(&place.old).unwrap(), old_bytes);
@@ -764,8 +796,13 @@ mod tests {
         let setup = setup(&temp, &new_lines, &[log_args("old.txt"), exit(0)]);
         let new_bytes = fs::read(&setup.program).unwrap();
         let old_bytes = fs::read(&setup.old).unwrap();
-        let restart =
-            Restart { place: setup.place.clone(), from: v("0.2.0"), to: v("0.3.0"), ended_well: true };
+        let restart = Restart {
+            place: setup.place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        };
         let within = Duration::from_millis(300);
         let begun = Instant::now();
         let child = restart.watch(within);
@@ -796,6 +833,7 @@ mod tests {
             from: v("0.2.0"),
             to: v("0.3.0"),
             ended_well: false,
+            config_dir: None,
         };
         let begun = Instant::now();
         let mut running = Running(restart.watch(Duration::from_secs(30)).expect("started"));
@@ -808,5 +846,57 @@ mod tests {
         wait_no_children();
         assert_eq!(fs::read(&setup.program).unwrap(), new_bytes);
         assert_eq!(fs::read(&setup.old).unwrap(), old_bytes);
+    }
+
+    #[test]
+    fn the_option_is_passed_on_to_the_new_program_and_to_the_old_one() {
+        let _alone = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
+        let temp = tempdir().unwrap();
+        let setup = setup(
+            &temp,
+            &[log_args("new.txt"), exit(0)],
+            &[log_args("old.txt"), exit(0)],
+        );
+        let chosen = temp.path().join("chosen");
+        Restart {
+            place: setup.place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: Some(chosen.clone()),
+        }
+        .go();
+        let chosen = chosen.display().to_string();
+        wait_args(
+            &setup.dir.join("new.txt"),
+            &["--updated-from", "0.2.0", "--config-dir", &chosen],
+        );
+        wait_args(
+            &setup.dir.join("old.txt"),
+            &["--update-failed", "0.3.0", "--config-dir", &chosen],
+        );
+        wait_no_children();
+    }
+
+    #[test]
+    fn no_option_is_passed_on_when_none_was_given() {
+        let _alone = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
+        let temp = tempdir().unwrap();
+        let setup = setup(
+            &temp,
+            &[log_args("new.txt"), exit(0)],
+            &[log_args("old.txt"), exit(0)],
+        );
+        Restart {
+            place: setup.place.clone(),
+            from: v("0.2.0"),
+            to: v("0.3.0"),
+            ended_well: true,
+            config_dir: None,
+        }
+        .go();
+        wait_args(&setup.dir.join("new.txt"), &["--updated-from", "0.2.0"]);
+        wait_args(&setup.dir.join("old.txt"), &["--update-failed", "0.3.0"]);
+        wait_no_children();
     }
 }

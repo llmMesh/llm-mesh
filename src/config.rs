@@ -66,14 +66,10 @@ pub enum Loaded {
     SetAside { kept_as: PathBuf },
 }
 
-/// `$LLM_MESH_CONFIG_DIR`, else `%APPDATA%\LLM Mesh` on Windows, else
-/// `$XDG_CONFIG_HOME/llm-mesh` or `~/.config/llm-mesh`. In the working directory when the system
-/// reports no per-user folder.
+/// `%APPDATA%\LLM Mesh` on Windows, else `$XDG_CONFIG_HOME/llm-mesh` or `~/.config/llm-mesh`.
+/// In the working directory when the system reports no per-user folder.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub fn config_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os(app_name::CONFIG_DIR_ENV).filter(|d| !d.is_empty()) {
-        return dir.into();
-    }
+pub fn per_user_dir() -> PathBuf {
     let name = if cfg!(windows) { app_name::DIR_WINDOWS } else { app_name::DIR_UNIX };
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join(name)
 }

@@ -1,4 +1,4 @@
-//! The server's settings folder: where it is, and whether it can be used.
+//! The settings folder: where it is, and whether it can be used.
 
 use std::ffi::OsString;
 use std::fs;
@@ -14,6 +14,42 @@ use crate::network::friends::FriendsFile;
 use crate::network::names_file::NamesFile;
 use crate::private_file::Contents;
 
+/// The note that says to keep the folder private, put in the one that the app makes beside the program.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub const KEEP_PRIVATE_FILE: &str = "KEEP PRIVATE.txt";
+/// Its text, in a few short lines.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub const KEEP_PRIVATE_TEXT: &str = "\
+Keep this folder private.
+It holds your network codes, engine keys and this machine's identity.
+Don't share this folder, or the app together with it.
+";
+
+/// The sentence for `--config-dir` given twice.
+pub const CONFIG_DIR_TWICE: &str = "--config-dir is given more than once.";
+/// The sentence for `--config-dir` with no folder after it.
+pub const CONFIG_DIR_MISSING: &str = "--config-dir needs a folder.";
+
+/// Takes `--config-dir PATH` out of the arguments, wherever it stands.
+pub fn with_config_dir(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(Option<PathBuf>, Vec<OsString>), &'static str> {
+    let mut config_dir = None;
+    let mut rest = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg.to_str() == Some("--config-dir") {
+            let path = args.next().ok_or(CONFIG_DIR_MISSING)?;
+            if config_dir.replace(PathBuf::from(path)).is_some() {
+                return Err(CONFIG_DIR_TWICE);
+            }
+        } else {
+            rest.push(arg);
+        }
+    }
+    Ok((config_dir, rest))
+}
+
 /// The settings files that must be readable and sound before the server starts.
 const SETTINGS_FILES: [&str; 6] = [
     "config.json",
@@ -24,6 +60,44 @@ const SETTINGS_FILES: [&str; 6] = [
     "friend-names.json",
 ];
 
+/// Where the settings folder was named: the option, the variable, or beside the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Chosen {
+    /// `--config-dir PATH`.
+    Option(PathBuf),
+    /// `LLM_MESH_CONFIG_DIR`.
+    Variable(PathBuf),
+    /// `config` beside the program's real place.
+    Beside(PathBuf),
+}
+
+impl Chosen {
+    pub fn into_path(self) -> PathBuf {
+        match self {
+            Chosen::Option(dir) | Chosen::Variable(dir) | Chosen::Beside(dir) => dir,
+        }
+    }
+
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn is_beside(&self) -> bool {
+        matches!(self, Chosen::Beside(_))
+    }
+}
+
+/// The option, else `LLM_MESH_CONFIG_DIR`, else `config` beside the program's real place.
+pub fn locate(asked: Option<PathBuf>, variable: Option<OsString>, program: &Path) -> Chosen {
+    if let Some(dir) = asked {
+        return Chosen::Option(dir);
+    }
+    if let Some(dir) = variable.filter(|dir| !dir.is_empty()) {
+        return Chosen::Variable(dir.into());
+    }
+    let program = fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+    let program = without_verbatim(program);
+    let parent = program.parent().unwrap_or_else(|| Path::new(""));
+    Chosen::Beside(parent.join("config"))
+}
+
 /// The option, else `LLM_MESH_CONFIG_DIR`, else `config` beside the program's real place.
 pub fn of(asked: Option<PathBuf>, program: &Path) -> PathBuf {
     let variable = std::env::var_os(app_name::CONFIG_DIR_ENV);
@@ -31,20 +105,79 @@ pub fn of(asked: Option<PathBuf>, program: &Path) -> PathBuf {
 }
 
 fn of_with(asked: Option<PathBuf>, variable: Option<OsString>, program: &Path) -> PathBuf {
-    if let Some(dir) = asked {
-        return dir;
+    locate(asked, variable, program).into_path()
+}
+
+/// Makes `path` absolute without resolving links, and without Windows' `\\?\`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub fn absolute(path: PathBuf) -> PathBuf {
+    match std::path::absolute(&path) {
+        Ok(absolute) => without_verbatim(absolute),
+        Err(error) => {
+            eprintln!("settings: cannot make {} absolute: {error}", path.display());
+            path
+        }
     }
-    if let Some(dir) = variable.filter(|dir| !dir.is_empty()) {
-        return dir.into();
+}
+
+/// Where the app with a window keeps its settings.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowFolder {
+    pub dir: PathBuf,
+    /// Why the per-user folder is used instead of the one beside the program.
+    pub fallback: Option<String>,
+    /// The `--config-dir` given, made absolute, to pass on after an update.
+    pub option: Option<PathBuf>,
+}
+
+/// Finds and prepares the settings folder of the app with a window. A chosen folder is prepared
+/// or refused; the folder beside the program falls back to `per_user`. A folder beside the
+/// program that the app makes gets `KEEP PRIVATE.txt`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub fn for_window(
+    asked: Option<PathBuf>,
+    variable: Option<OsString>,
+    program: &Path,
+    per_user: impl FnOnce() -> PathBuf,
+) -> Result<WindowFolder, String> {
+    let chosen = locate(asked, variable, program);
+    let beside = chosen.is_beside();
+    let (dir, option) = match chosen {
+        Chosen::Option(dir) => {
+            let dir = absolute(dir);
+            (dir.clone(), Some(dir))
+        }
+        Chosen::Variable(dir) => (absolute(dir), None),
+        Chosen::Beside(dir) => (dir, None),
+    };
+    if beside {
+        match prepare_created(&dir) {
+            Ok(made) => {
+                if made {
+                    write_keep_private(&dir);
+                }
+                Ok(WindowFolder { dir, fallback: None, option })
+            }
+            Err(why) => Ok(WindowFolder { dir: per_user(), fallback: Some(why), option }),
+        }
+    } else {
+        prepare(&dir)?;
+        Ok(WindowFolder { dir, fallback: None, option })
     }
-    let program = fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
-    let program = without_verbatim(program);
-    let parent = program.parent().unwrap_or_else(|| Path::new(""));
-    parent.join("config")
+}
+
+/// Writes the note that says to keep the folder private. A failure is only logged.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn write_keep_private(dir: &Path) {
+    let path = dir.join(KEEP_PRIVATE_FILE);
+    if let Err(error) = fs::write(&path, KEEP_PRIVATE_TEXT) {
+        eprintln!("settings: cannot write {}: {error}", path.display());
+    }
 }
 
 /// Without the `\\?\` that Windows puts before a canonical path.
-pub(super) fn without_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(not(windows))]
     {
         path
@@ -66,13 +199,18 @@ pub(super) fn without_verbatim(path: PathBuf) -> PathBuf {
 /// can be written to. Enough for the lock and the control channel, before the update checks the
 /// settings.
 pub fn prepare(dir: &Path) -> Result<(), String> {
+    prepare_created(dir).map(drop)
+}
+
+/// The same as [`prepare`], and says whether the folder was made.
+pub fn prepare_created(dir: &Path) -> Result<bool, String> {
     prepare_with(dir, make_private)
 }
 
 fn prepare_with(
     dir: &Path,
     close: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let existed = match fs::metadata(dir) {
         Ok(metadata) if metadata.is_dir() => true,
         Ok(_) => {
@@ -88,7 +226,8 @@ fn prepare_with(
             return Err(why);
         }
     }
-    check_writable(dir)
+    check_writable(dir)?;
+    Ok(!existed)
 }
 
 /// Makes the folder private when it makes it, checks that it can be written to, and checks each
@@ -160,7 +299,7 @@ fn unusable(path: &Path, why: impl std::fmt::Display) -> String {
 /// what is in it.
 #[cfg(windows)]
 fn protect(dir: &Path) -> Result<(), String> {
-    let sid = super::rights::current_user_sid().map_err(|why| cannot_use(dir, why))?;
+    let sid = crate::rights::current_user_sid().map_err(|why| cannot_use(dir, why))?;
     let sddl = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})");
     set_dacl(dir, &sddl).map_err(|why| cannot_use(dir, why))
 }
@@ -172,7 +311,7 @@ fn set_dacl(dir: &Path, sddl: &str) -> Result<(), String> {
         DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
     };
 
-    let descriptor = super::rights::Descriptor::from_sddl(sddl)
+    let descriptor = crate::rights::Descriptor::from_sddl(sddl)
         .map_err(|why| format!("cannot make the rights: {why}"))?;
     let dacl = descriptor.dacl().map_err(|why| why.to_string())?;
     let dir = wide(dir.as_os_str());
@@ -460,8 +599,8 @@ mod tests {
         };
         use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 
-        let sid = super::super::rights::current_user_sid().unwrap();
-        let sid = super::super::rights::as_read_back(&sid);
+        let sid = crate::rights::current_user_sid().unwrap();
+        let sid = crate::rights::as_read_back(&sid);
         let sddl = |dir: &Path| -> String {
             use std::os::windows::ffi::OsStrExt;
             let wide: Vec<u16> =
@@ -529,5 +668,145 @@ mod tests {
         let before = sddl(&existing);
         make_ready(&existing).unwrap();
         assert_eq!(sddl(&existing), before);
+    }
+
+    #[test]
+    fn config_dir_missing_or_twice_is_refused() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        assert_eq!(
+            with_config_dir(args(&["--config-dir"]).into_iter()),
+            Err(CONFIG_DIR_MISSING)
+        );
+        assert_eq!(
+            with_config_dir(args(&["--config-dir", "a", "--config-dir", "b"]).into_iter()),
+            Err(CONFIG_DIR_TWICE)
+        );
+        let rest = with_config_dir(args(&["--other", "x", "--config-dir", "a"]).into_iter());
+        assert_eq!(
+            rest,
+            Ok((
+                Some(PathBuf::from("a")),
+                vec![OsString::from("--other"), OsString::from("x")]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_relative_folder_is_made_absolute() {
+        let relative = PathBuf::from("settings-folder-test");
+        let absolute_path = absolute(relative);
+        assert!(absolute_path.is_absolute(), "{}", absolute_path.display());
+        assert_eq!(
+            absolute_path,
+            without_verbatim(std::env::current_dir().unwrap().join("settings-folder-test"))
+        );
+    }
+
+    #[test]
+    fn the_window_takes_the_option_then_the_variable_then_beside_the_program() {
+        let temp = tempdir().unwrap();
+        let program = temp.path().join("bin").join("llm_mesh");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, "").unwrap();
+        let option = temp.path().join("option");
+        let variable = temp.path().join("variable");
+        let per_user = temp.path().join("per-user");
+        let folder = for_window(
+            Some(option.clone()),
+            Some(variable.clone().into()),
+            &program,
+            || per_user.clone(),
+        )
+        .unwrap();
+        assert_eq!(folder.dir, option);
+        assert_eq!(folder.option, Some(option));
+        assert_eq!(folder.fallback, None);
+        let folder =
+            for_window(None, Some(variable.clone().into()), &program, || per_user.clone()).unwrap();
+        assert_eq!(folder.dir, variable);
+        assert_eq!(folder.option, None);
+        assert_eq!(folder.fallback, None);
+        let beside = without_verbatim(fs::canonicalize(program.parent().unwrap()).unwrap())
+            .join("config");
+        let folder = for_window(None, None, &program, || per_user.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.option, None);
+        assert_eq!(folder.fallback, None);
+    }
+
+    #[test]
+    fn a_beside_folder_that_cannot_be_used_falls_back_with_its_reason() {
+        let temp = tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("llm_mesh");
+        fs::write(&program, "").unwrap();
+        fs::write(bin.join("config"), "not a folder").unwrap();
+        let fallback = temp.path().join("per-user");
+        let folder = for_window(None, None, &program, || fallback.clone()).unwrap();
+        assert_eq!(folder.dir, fallback);
+        let reason = folder.fallback.expect("no reason for the fallback");
+        assert!(reason.contains("Cannot use the settings folder"), "{reason}");
+        assert!(reason.contains("it is not a folder"), "{reason}");
+        assert!(reason.contains("config"), "{reason}");
+        assert!(!fallback.exists(), "the per-user folder is left to the app as before");
+    }
+
+    #[test]
+    fn a_chosen_folder_that_cannot_be_used_is_never_replaced() {
+        let temp = tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("llm_mesh");
+        fs::write(&program, "").unwrap();
+        let bad = temp.path().join("not-a-folder");
+        fs::write(&bad, "x").unwrap();
+        let mut fell_back = false;
+        let fallback = temp.path().join("per-user");
+        let error = for_window(Some(bad.clone()), None, &program, || {
+            fell_back = true;
+            fallback.clone()
+        })
+        .expect_err("a chosen folder that is a file was accepted");
+        assert!(!fell_back);
+        assert!(error.contains("it is not a folder"), "{error}");
+        let error = for_window(None, Some(bad.into()), &program, || {
+            fell_back = true;
+            fallback.clone()
+        })
+        .expect_err("a chosen variable that is a file was accepted");
+        assert!(!fell_back);
+        assert!(error.contains("it is not a folder"), "{error}");
+    }
+
+    #[test]
+    fn keep_private_is_put_only_when_the_app_makes_the_folder_beside_the_program() {
+        let temp = tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("llm_mesh");
+        fs::write(&program, "").unwrap();
+        let per_user = temp.path().join("per-user");
+        let folder = for_window(None, None, &program, || per_user.clone()).unwrap();
+        let beside = folder.dir;
+        let keep = beside.join(KEEP_PRIVATE_FILE);
+        let text = fs::read_to_string(&keep).expect("no KEEP PRIVATE.txt");
+        let lines: Vec<_> = text.lines().collect();
+        assert!((2..=4).contains(&lines.len()), "{text}");
+        assert!(text.to_lowercase().contains("private"), "{text}");
+        assert!(text.to_lowercase().contains("share"), "{text}");
+
+        // An existing folder is left as it is, with or without its note.
+        fs::write(&keep, "mine\n").unwrap();
+        for_window(None, None, &program, || per_user.clone()).unwrap();
+        assert_eq!(fs::read_to_string(&keep).unwrap(), "mine\n");
+        fs::remove_file(&keep).unwrap();
+        for_window(None, None, &program, || per_user.clone()).unwrap();
+        assert!(!keep.exists(), "an existing folder got a new note");
+
+        // A folder named by the option is not beside the program.
+        let chosen = temp.path().join("chosen");
+        for_window(Some(chosen.clone()), None, &program, || per_user.clone()).unwrap();
+        assert!(!chosen.join(KEEP_PRIVATE_FILE).exists());
     }
 }

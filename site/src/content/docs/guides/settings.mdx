@@ -20,7 +20,15 @@ Below *Save*, the app shows the version it is running and whether a newer one is
 
 ## Where things are kept
 
-Everything is in `%APPDATA%\LLM Mesh` on Windows, and `~/.config/llm-mesh` on Linux.
+The app keeps its settings in `config` beside the program, following links: on Windows that is `config` next to `llm_mesh.exe`, on Linux `config` next to `llm_mesh`. Settings shows the folder and its *Open folder* button shows it in the file manager.
+
+If that folder cannot be made, kept private or written to, the app uses the per-user folder instead: `%APPDATA%\LLM Mesh` on Windows, and `~/.config/llm-mesh` on Linux. Settings says so and why.
+
+To keep the settings somewhere else, start the app with `--config-dir PATH`, or set `LLM_MESH_CONFIG_DIR` to the folder. A chosen folder that cannot be used stops the app with the reason; it is never replaced by another.
+
+The old per-user folder is not read any more when the app uses `config` beside the program. To keep the settings from an older version, close the app and copy the content of the old folder into `config`.
+
+Keep the folder private. It holds your network codes, engine keys and what makes your machine yours. Don't share it, or the app together with it.
 
 | File | Holds |
 | --- | --- |
@@ -30,5 +38,6 @@ Everything is in `%APPDATA%\LLM Mesh` on Windows, and `~/.config/llm-mesh` on Li
 | `friend-names.json` | What your friends' machines are called |
 | `identity.key` | What makes your machine yours |
 | `engine-keys.json` | Keys for engines that ask for one |
+| `KEEP PRIVATE.txt` | A note in a `config` folder that the app made, saying the same |
 
-To uninstall, delete the app and this folder. Don't copy the folder to a second PC: two machines with one identity keep pushing each other out.
+To uninstall, delete the app and its settings folder; Settings shows where the folder is. Don't copy the folder to a second PC: two machines with one identity keep pushing each other out.

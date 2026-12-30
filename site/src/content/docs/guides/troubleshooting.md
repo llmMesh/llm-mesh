@@ -19,7 +19,7 @@ The Network page can show a friend as *Older version* or *Newer version* instead
 - **Older version**: *This friend's app is too old to connect with yours. Ask them to update it.* Ask your friend to update their app.
 - **Newer version**: *This friend's app is too new to connect with yours. Update your app.* Update your app.
 
-On Windows, update it with *Check now* below *Save* in Settings, then *Update*, or download the new version from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and replace the program by hand. On Linux, download the new archive by hand. An app of version 0.1.0 knows none of this; its user sees nothing.
+On Windows, update it with *Check now* below *Save* in Settings, then *Update*, or download the new version from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and replace the program by hand. On Linux, download the new archive by hand. Unpack a new download in place of the old one, or take `config` along. An app of version 0.1.0 knows none of this; its user sees nothing.
 
 ## My engine isn't found
 
@@ -58,7 +58,7 @@ Another program uses port 4010. Close it, or choose another port in Settings.
 
 ## When an update fails
 
-In every case below, the version you had goes on working. The line at the top says what happened. To replace the program by hand, close the app, download the new version from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and put it where the old one was.
+In every case below, the version you had goes on working. The line at the top says what happened. To replace the program by hand, close the app, download the new version from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and put it where the old one was, or take `config` along.
 
 | What the app says | What to do |
 | --- | --- |
