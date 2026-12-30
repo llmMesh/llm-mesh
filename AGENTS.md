@@ -2,9 +2,10 @@
 
 ## What this is
 
-P2P "hamachi for local LLMs": one Rust binary that shares the local model engines its user
-runs (llama.cpp, Ollama, LM Studio, PolyStrata…; it bundles, starts and downloads none) + peer
-coordination over the public IPFS DHT through libp2p (no servers we run) + GPUI UI. Peers
+P2P "hamachi for local LLMs": two Rust programs from one package, the app with a window and
+`llm-mesh-server` without one, that share the local model engines their user runs (llama.cpp,
+Ollama, LM Studio, PolyStrata…; they bundle, start and download none) + peer coordination over
+the public IPFS DHT through libp2p (no servers we run) + GPUI UI for the window. Peers
 exchange LLM requests only, over libp2p streams; there is no virtual LAN. Windows and Linux.
 Full plan and build order: PLAN.md — update it when a milestone lands.
 The network layer is `crates/mesh-net` (no UI); `crates/mesh-probe` runs it from the command
