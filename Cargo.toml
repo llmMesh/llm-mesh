@@ -4,7 +4,7 @@ resolver = "3"
 
 [package]
 name = "llm_mesh"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Share the AI models on your computers with friends, with no server in between"
 repository = "https://github.com/llmMesh/llm-mesh"

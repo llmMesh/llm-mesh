@@ -166,7 +166,7 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [ ] Never seen: the service starting with Windows, and a shutdown of Windows during an answer.
   - [ ] The first release with the server: its workflow jobs have never run. Raise the version in `Cargo.toml` first.
   - [x] The wording of `AGENTS.md`: two programs (the owner's word, 2026-12-30). `master` with the faster tests is merged in.
-  - [ ] The first pull request, and the word on its merge.
+  - [x] The first pull request (#4), merged on the owner's word (2026-12-30).
 
 ## M1 follow-ups
 
@@ -302,6 +302,8 @@ Tests that can fail by chance on a loaded PC
 - `it_says_truly_how_busy_it_is` (`mesh-probe`): its stream of statuses ended early once, not again in 43 runs.
 - `a_search_goes_on_while_the_network_changes` (`mesh-net`): found nobody, once in a whole run on Linux (2026-12-30), not
   again in 2400 runs at 28 at once; the cause is not known.
+- `two_shared_networks_with_different_direct_addresses_end_with_one_link` (`mesh-net`): once on Windows, beside other builds
+  (2026-12-30); the cause was not looked for.
 - `a_hole_punch_after_a_change_is_offered_the_new_addresses`, once with thirteen test programs at once: a node did not start in time.
 
 Faster tests, step 4 of `reports/Test speed.md`, once the server mode is merged
