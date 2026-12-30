@@ -3,7 +3,9 @@
 use std::ffi::c_void;
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -14,6 +16,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
+use windows_sys::Win32::Foundation::{HLOCAL, HANDLE, LocalFree};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+};
 
 use super::{
     Answer, NotSent, READ_WAIT, Reply, Request, Said, parse_reply, parse_request, reply_line,
@@ -25,6 +34,9 @@ use crate::server::rights;
 const CONTROL_FILE: &str = "control.json";
 /// What the pipe's name begins with.
 const PREFIX: &str = "llm-mesh-";
+const SYSTEM_SID: &str = "S-1-5-18";
+const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+const SERVICE_ACCOUNT: &str = "NT SERVICE\\LlmMeshServer";
 /// `ERROR_PIPE_BUSY`, while the next instance is not made yet.
 const BUSY: i32 = 231;
 /// How long held connections may take to finish when the listener is dropped.
@@ -387,8 +399,13 @@ pub fn send(dir: &Path, request: &Request, within: Duration) -> Result<Reply, No
 }
 
 async fn exchange(path: &str, line: &[u8]) -> Result<Reply, NotSent> {
+    let allowed = allowed_owners().map_err(|_| NotSent::NobodyThere)?;
+    let mut options = ClientOptions::new();
+    let qos = windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION
+        | windows_sys::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT;
+    options.security_qos_flags(qos as u32);
     let mut client = loop {
-        match ClientOptions::new().open(path) {
+        match options.open(path) {
             Ok(client) => break client,
             Err(e) if e.raw_os_error() == Some(BUSY) => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -399,11 +416,75 @@ async fn exchange(path: &str, line: &[u8]) -> Result<Reply, NotSent> {
             Err(_) => return Err(NotSent::NobodyThere),
         }
     };
+    if !owner_is_allowed(client.as_raw_handle() as HANDLE, &allowed) {
+        return Err(NotSent::NobodyThere);
+    }
     client.write_all(line).await.map_err(|_| NotSent::NoAnswer)?;
     match read_line(&mut client).await {
         Ok(Some(line)) => parse_reply(&line).ok_or(NotSent::NoAnswer),
         _ => Err(NotSent::NoAnswer),
     }
+}
+
+/// The accounts that may own the control pipe: this one, SYSTEM, administrators and the
+/// service's own account when it exists.
+fn allowed_owners() -> io::Result<Vec<String>> {
+    let mut owners = vec![
+        SYSTEM_SID.to_owned(),
+        ADMINISTRATORS_SID.to_owned(),
+        rights::current_user_sid()?,
+    ];
+    if let Ok(service) = rights::account_sid(SERVICE_ACCOUNT) {
+        owners.push(service);
+    }
+    Ok(owners)
+}
+
+/// Whether the pipe behind `handle` belongs to one of the accounts whose SIDs are in `allowed`.
+fn owner_is_allowed(handle: HANDLE, allowed: &[String]) -> bool {
+    let mut owner: PSID = ptr::null_mut();
+    let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: the handle is live, and the descriptor is freed below.
+    let code = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 || owner.is_null() || descriptor.is_null() {
+        if !descriptor.is_null() {
+            // SAFETY: the descriptor came from GetSecurityInfo.
+            unsafe { LocalFree(descriptor as HLOCAL) };
+        }
+        return false;
+    }
+    let mut text: windows_sys::core::PWSTR = ptr::null_mut();
+    // SAFETY: the owner SID belongs to the live descriptor; the text is freed below.
+    let made = unsafe { ConvertSidToStringSidW(owner, &mut text) };
+    let result = if made == 0 {
+        false
+    } else {
+        // SAFETY: the system returned a NUL-terminated string in `text`.
+        let sid = unsafe {
+            let mut length = 0usize;
+            while *text.add(length) != 0 {
+                length += 1;
+            }
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+            LocalFree(text as HLOCAL);
+            sid
+        };
+        allowed.iter().any(|one| one.eq_ignore_ascii_case(&sid))
+    };
+    // SAFETY: the descriptor came from GetSecurityInfo.
+    unsafe { LocalFree(descriptor as HLOCAL) };
+    result
 }
 
 fn read_control(dir: &Path) -> Result<String, NotSent> {
@@ -630,6 +711,22 @@ mod tests {
         assert!(text.contains(";;;BA)"), "{text}");
         assert!(text.contains(&format!(";;;{other})")), "{text}");
         assert!(text.contains(&format!(";;;{me})")), "{text}");
+    }
+
+    #[test]
+    fn a_pipe_owned_by_another_account_is_not_ours() {
+        let temp = tempdir().unwrap();
+        let _listening = listen(temp.path(), None, ok_answer()).unwrap();
+        let path = pipe_path(&read_control(temp.path()).unwrap());
+        let rt = runtime();
+        let client = rt.block_on(async { open_pipe(&path).await });
+        let me = rights::current_user_sid().unwrap();
+        let handle = client.as_raw_handle() as HANDLE;
+        assert!(owner_is_allowed(handle, &[me]));
+        assert!(!owner_is_allowed(
+            handle,
+            &[SYSTEM_SID.to_owned(), ADMINISTRATORS_SID.to_owned()]
+        ));
     }
 
     #[test]

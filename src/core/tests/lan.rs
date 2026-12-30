@@ -396,6 +396,78 @@ fn the_key_is_in_no_debug_of_a_snapshot_or_a_command() {
 }
 
 #[test]
+fn a_failed_restore_of_the_narrow_listener_is_reported_and_tried_again() {
+    let rig = rig(|_, _| {});
+    let first = rig.h.ask(Command::SetLan(true));
+    assert!(first.lan.on);
+    rig.endpoint.block_loopback(PortProblem::InUse);
+    let snapshot = rig.h.ask(Command::SetLan(false));
+    assert!(!snapshot.lan.on);
+    assert_eq!(
+        snapshot.endpoint,
+        EndpointState::Unavailable { port: 4010, reason: PortProblem::InUse }
+    );
+    assert!(rig.endpoint.did().contains(&Did::CloseLan));
+    rig.endpoint.free_loopback();
+    let snapshot = rig.h.ask(Command::SaveSettings(snapshot.settings.clone()));
+    assert_eq!(snapshot.endpoint, listening(4010));
+    assert_eq!(rig.endpoint.did().last(), Some(&Did::Serve(4010)));
+}
+
+#[test]
+fn a_failed_open_lan_that_loses_loopback_is_unavailable_on_that_port() {
+    let rig = rig(|_, _| {});
+    rig.endpoint.block_lan(4010, PortProblem::InUse);
+    rig.endpoint.block_loopback(PortProblem::NotAllowed);
+    let snapshot = rig.h.ask(Command::SetLan(true));
+    assert!(!snapshot.lan.on);
+    assert_eq!(snapshot.lan.problem, Some(LanProblem::Port(PortProblem::InUse)));
+    assert_eq!(
+        snapshot.endpoint,
+        EndpointState::Unavailable { port: 4010, reason: PortProblem::NotAllowed }
+    );
+    rig.endpoint.free_loopback();
+    rig.endpoint.free_lan(4010);
+    let snapshot = rig.h.ask(Command::SaveSettings(snapshot.settings.clone()));
+    assert_eq!(snapshot.endpoint, listening(4010));
+}
+
+#[test]
+fn lan_on_closes_again_when_the_config_cannot_be_saved() {
+    let rig = rig(|_, _| {});
+    std::fs::create_dir(config_path(&rig.temp)).unwrap();
+    let snapshot = rig.h.ask(Command::SetLan(true));
+    assert!(!snapshot.lan.on);
+    assert!(!snapshot.lan.wanted);
+    assert!(
+        snapshot
+            .notices
+            .iter()
+            .any(|notice| matches!(notice, crate::core::state::Notice::SettingsNotSaved { .. })),
+        "{:?}",
+        snapshot.notices
+    );
+    assert!(rig.endpoint.did().contains(&Did::CloseLan), "{:?}", rig.endpoint.did());
+}
+
+#[test]
+fn lan_off_closes_even_when_the_config_cannot_be_saved() {
+    let rig = rig(|deps, _| {
+        let config = deps.config.as_mut().unwrap();
+        config.lan = true;
+        config.save_to(&deps.config_path).unwrap();
+    });
+    assert!(rig.h.latest().lan.on);
+    let path = config_path(&rig.temp);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let snapshot = rig.h.ask(Command::SetLan(false));
+    assert!(!snapshot.lan.on);
+    assert!(!snapshot.lan.wanted);
+    assert!(rig.endpoint.did().contains(&Did::CloseLan), "{:?}", rig.endpoint.did());
+}
+
+#[test]
 fn finishing_up_sets_leaving_and_closes_the_gate() {
     let rig = rig(|_, _| {});
     let pass = rig.gate.enter().expect("the gate is open");

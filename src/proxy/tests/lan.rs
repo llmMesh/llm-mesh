@@ -390,7 +390,7 @@ fn open_lan_listens_and_close_lan_leaves_loopback() {
     assert_eq!(request(port, local("GET /health")).status, 200);
     // A loopback address other than 127.0.0.1 reaches the wide listener and no other.
     assert_eq!(request_on(("127.0.0.2", port), local("GET /health")).status, 200);
-    proxy.close_lan();
+    proxy.close_lan().unwrap();
     assert_eq!(request(port, local("GET /health")).status, 200);
     wait_until("only 127.0.0.1 listens", || {
         TcpStream::connect(("127.0.0.2", port))
@@ -398,7 +398,7 @@ fn open_lan_listens_and_close_lan_leaves_loopback() {
     });
     proxy.open_lan(port).unwrap();
     assert_eq!(request(port, local("GET /health")).status, 200);
-    proxy.close_lan();
+    proxy.close_lan().unwrap();
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn open_lan_again_on_the_wide_port_changes_nothing() {
     assert_eq!(proxy.opened(), opened);
     assert_eq!(request(port, local("GET /health")).status, 200);
     assert_eq!(request_on(("127.0.0.2", port), local("GET /health")).status, 200);
-    proxy.close_lan();
+    proxy.close_lan().unwrap();
 }
 
 #[cfg(not(windows))]
@@ -422,7 +422,8 @@ fn a_failed_open_lan_gives_loopback_back_on_the_port_it_had() {
     let second = holder.local_addr().unwrap().port();
     assert_ne!(first, second);
     let problem = proxy.open_lan(second).expect_err("the port is taken");
-    assert_eq!(problem, PortProblem::InUse);
+    assert_eq!(problem.lan, PortProblem::InUse);
+    assert_eq!(problem.loopback, None);
     assert_eq!(request(first, local("GET /health")).status, 200);
     wait_until("only loopback listens again", || {
         TcpStream::connect(("127.0.0.2", first))
@@ -444,20 +445,26 @@ fn another_port_replaces_the_narrow_and_wide_listeners() {
     });
     proxy.open_lan(second).unwrap();
     assert_eq!(request(second, local("GET /health")).status, 200);
-    proxy.close_lan();
+    proxy.close_lan().unwrap();
 }
 
 #[test]
 fn a_taken_lan_port_is_an_error_and_loopback_still_answers() {
     let (proxy, port, _events) = proxy(ready());
     let holder = block_any_other(port);
-    let problem = proxy.open_lan(port).expect_err("the port is taken");
-    assert_eq!(problem, PortProblem::InUse);
-    assert_eq!(request(port, local("GET /health")).status, 200);
+    for _ in 0..2 {
+        let problem = proxy.open_lan(port).expect_err("the port is taken");
+        assert_eq!(problem.lan, PortProblem::InUse);
+        assert_eq!(problem.loopback, None);
+        assert_eq!(request(port, local("GET /health")).status, 200);
+    }
+    let failures = proxy.listen_failures();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains(&format!("0.0.0.0:{port}")), "{failures:?}");
     drop(holder);
     proxy.open_lan(port).unwrap();
     assert_eq!(request(port, local("GET /health")).status, 200);
-    proxy.close_lan();
+    proxy.close_lan().unwrap();
 }
 
 /// Holds `port` on an address other than 127.0.0.1, so that 0.0.0.0 cannot take it.

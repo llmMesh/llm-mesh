@@ -1,7 +1,7 @@
 //! Tests of the server's commands, its stop and its retries.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,7 +9,7 @@ use mesh_net::{InviteCode, PeerId};
 
 use super::answer::{Stage, Steering, Waits};
 use super::ask;
-use super::control::{Answer, Request, Secret};
+use super::control::{self, Answer, Request, Secret};
 use super::run::{self, Ended, Retries, Rhythm};
 use super::stop::StopSignal;
 use crate::core::state::{
@@ -421,6 +421,45 @@ fn every_request_works_or_says_why() {
 }
 
 #[test]
+fn network_changes_say_why_when_another_copy_has_the_networks() {
+    use crate::network::life::NodeProblem;
+
+    let first = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
+    let (first_steer, _) = steer_of(&first);
+    let created = first_steer.answer(Request::Create { name: Secret::new("Friends") });
+    assert_eq!(created.code, 0, "{}", created.err);
+    let invitation = created.out.trim().to_owned();
+    let second = crate::whole_machines::Machine::in_folder(
+        first.dir.clone(),
+        &crate::whole_machines::NET,
+        "attic",
+        None,
+        StandIn::whole(),
+        |_| Vec::new(),
+    );
+    second.wait("the node is held by the first copy", Duration::from_secs(20), |now| {
+        matches!(now.network.node, NodeState::Failed(NodeProblem::InUse))
+    });
+    let (steer, _) = steer_of(&second);
+    for (reply, what) in [
+        (steer.answer(Request::Create { name: Secret::new("Other") }), "create"),
+        (
+            steer.answer(Request::Join { name: None, text: Secret::new(invitation) }),
+            "join",
+        ),
+        (steer.answer(Request::Leave { name: Secret::new("Friends") }), "leave"),
+    ] {
+        assert_eq!(reply.code, 1, "{what}: {reply:?}");
+        assert!(
+            reply.err.contains("Another copy of this app is using your networks."),
+            "{what}: {}",
+            reply.err
+        );
+    }
+    assert_eq!(second.latest().network.networks.len(), 1);
+}
+
+#[test]
 fn invitations_with_quotes_blanks_line_ends_and_a_bom_are_accepted() {
     let machine = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
     let (steer, _stop) = steer_of(&machine);
@@ -545,6 +584,15 @@ fn stop_cuts_off_an_answer_that_never_ends_after_the_limit() {
         logs.iter().any(|line| line.contains("1 answer was cut off")),
         "{logs:?}"
     );
+}
+
+#[test]
+fn the_lan_retry_waits_longer_on_linux() {
+    assert_eq!(run::Rhythm::REAL.endpoint_every, Duration::from_secs(30));
+    #[cfg(windows)]
+    assert_eq!(run::Rhythm::REAL.lan_every, Duration::from_secs(30));
+    #[cfg(not(windows))]
+    assert_eq!(run::Rhythm::REAL.lan_every, Duration::from_secs(300));
 }
 
 #[test]
@@ -1192,6 +1240,66 @@ fn confirm_happens_after_the_time_or_at_an_orderly_stop() {
     confirmer.cancel();
     assert!(!has_started.is_set());
     assert!(dir.join("update.json").exists());
+}
+
+struct LateStop {
+    arrived: std::sync::mpsc::Sender<()>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+    stop: StopSignal,
+}
+
+impl Answer for LateStop {
+    fn answer(&self, request: Request) -> super::control::Reply {
+        if request == Request::Stop {
+            self.arrived.send(()).ok();
+            let (lock, changed) = &*self.release;
+            let mut go = lock.lock().unwrap();
+            while !*go {
+                go = changed.wait(go).unwrap();
+            }
+            self.stop.ask();
+        }
+        super::control::Reply { code: 0, out: String::new(), err: String::new() }
+    }
+}
+
+#[test]
+fn a_stop_that_arrives_as_late_as_the_control_channel_allows_ends_well() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    let stop = StopSignal::new();
+    let steering = Steering::new(stop.clone(), Gate::default());
+    let (arrived_tx, arrived_rx) = std::sync::mpsc::channel();
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let answer = Arc::new(LateStop {
+        arrived: arrived_tx,
+        release: release.clone(),
+        stop: stop.clone(),
+    });
+    let listening = control::listen(&dir, None, answer).unwrap();
+    let instance = crate::instance::start_server(&dir, Duration::ZERO).unwrap();
+    let client_dir = dir.clone();
+    let client = thread::spawn(move || {
+        control::send(&client_dir, &Request::Stop, Duration::from_secs(5))
+    });
+    arrived_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the stop reached the answer");
+    let hand_over_steering = steering.clone();
+    let hand_over_stop = stop.clone();
+    let handover = thread::spawn(move || {
+        run::end_hand_over(&hand_over_steering, listening, instance, &hand_over_stop)
+    });
+    // A helper that looked at `stop` before the control channel was dropped would return here
+    // before the answer was let go.
+    thread::sleep(Duration::from_millis(200));
+    {
+        let (lock, changed) = &*release;
+        *lock.lock().unwrap() = true;
+        changed.notify_all();
+    }
+    assert_eq!(handover.join().unwrap(), Ended::Well);
+    assert_eq!(client.join().unwrap().unwrap().code, 0);
 }
 
 #[test]

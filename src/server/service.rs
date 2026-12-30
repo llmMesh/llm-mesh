@@ -216,10 +216,8 @@ fn service_main(_arguments: Vec<std::ffi::OsString>) {
 fn handle_control(stop: &StopSignal, control: ServiceControl) -> ServiceControlHandlerResult {
     match control {
         ServiceControl::Stop | ServiceControl::Shutdown | ServiceControl::Preshutdown => {
-            if stop.is_asked() {
-                stop.ask_again();
-            } else {
-                stop.ask();
+            if !stop.is_asked() {
+                stop.signal();
             }
             ServiceControlHandlerResult::NoError
         }
@@ -373,7 +371,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_controls_ask_for_a_stop_and_return_at_once() {
+    fn the_controls_ask_for_a_stop_and_never_cut_answers_off() {
         let stop = StopSignal::new();
         assert!(!stop.is_asked());
         assert!(matches!(
@@ -386,13 +384,22 @@ mod tests {
             handle_control(&stop, ServiceControl::Preshutdown),
             ServiceControlHandlerResult::NoError
         ));
-        assert!(stop.is_asked_again());
+        assert!(!stop.is_asked_again(), "a second control cut the answers off");
+        let commanded = StopSignal::new();
+        commanded.ask();
+        assert!(matches!(
+            handle_control(&commanded, ServiceControl::Shutdown),
+            ServiceControlHandlerResult::NoError
+        ));
+        assert!(commanded.is_asked());
+        assert!(!commanded.is_asked_again(), "shutdown during a commanded stop cut the answers off");
         let second = StopSignal::new();
         assert!(matches!(
             handle_control(&second, ServiceControl::Shutdown),
             ServiceControlHandlerResult::NoError
         ));
         assert!(second.is_asked());
+        assert!(!second.is_asked_again());
         let third = StopSignal::new();
         assert!(matches!(
             handle_control(&third, ServiceControl::Interrogate),

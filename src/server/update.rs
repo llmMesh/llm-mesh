@@ -23,7 +23,7 @@ use crate::update::work::SELF_CHECK;
 use crate::update::Version;
 
 /// The note that a version was just started after an update.
-const UPDATE_FILE: &str = "update.json";
+pub(super) const UPDATE_FILE: &str = "update.json";
 /// How long GitHub has in all to answer about a new release.
 pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 /// How long the download has in all.
@@ -135,8 +135,70 @@ pub(super) fn settings(dir: &Path) -> (bool, Option<Version>) {
     }
 }
 
+/// What comes before looking for a newer version: the note is dealt with first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Begin {
+    Go(Option<After>),
+    HandOver,
+    /// There is no note for this version, so settings may be checked before the request.
+    Check,
+}
+
+/// Looks at the note of the last update, counts this start and, when it is time, goes back.
+pub(super) fn begin(place: &Place, dir: &Path) -> Begin {
+    let running = Version::running();
+    match read_note(dir) {
+        Some(note)
+            if note.from == running
+                && note.starts >= STARTS_BEFORE_GOING_BACK
+                && note.to != running =>
+        {
+            match old_version_after_going_back(dir, place, note.to) {
+                Next::Go(after) => Begin::Go(after),
+                Next::HandOver => Begin::HandOver,
+            }
+        }
+        Some(note) if note.to == running => {
+            let starts = note.starts.saturating_add(1);
+            match new_version_started(dir, place, note, starts) {
+                Next::Go(after) => Begin::Go(after),
+                Next::HandOver => Begin::HandOver,
+            }
+        }
+        other => {
+            if other.is_some() {
+                remove_note(dir);
+            }
+            place.clean();
+            Begin::Check
+        }
+    }
+}
+
+/// Looks for a newer version and installs it before the server starts.
+pub(super) fn look_and_install(
+    place: &Place,
+    dir: &Path,
+    looks: bool,
+    failed: Option<Version>,
+    stop: &StopSignal,
+    from: &Source,
+) -> Next {
+    if !will_check(looks, from) || stop.is_asked() {
+        return Next::Go(None);
+    }
+    match install_newer(place, dir, failed, stop, from) {
+        Some(()) => Next::HandOver,
+        None => {
+            place.drop_new();
+            Next::Go(None)
+        }
+    }
+}
+
 /// Looks at the note of the last update, counts this start and, when it is time, goes back. Then
 /// looks for a newer version and installs it before the server starts.
+#[cfg(test)]
 pub fn at_start(
     place: &Place,
     dir: &Path,
@@ -145,26 +207,10 @@ pub fn at_start(
     stop: &StopSignal,
     from: &Source,
 ) -> Next {
-    let running = Version::running();
-    match read_note(dir) {
-        Some(note)
-            if note.from == running
-                && note.starts >= STARTS_BEFORE_GOING_BACK
-                && note.to != running =>
-        {
-            old_version_after_going_back(dir, place, note.to)
-        }
-        Some(note) if note.to == running => {
-            let starts = note.starts.saturating_add(1);
-            new_version_started(dir, place, note, starts)
-        }
-        other => {
-            if other.is_some() {
-                remove_note(dir);
-            }
-            place.clean();
-            look_and_install(place, dir, looks, failed, stop, from)
-        }
+    match begin(place, dir) {
+        Begin::Go(after) => Next::Go(after),
+        Begin::HandOver => Next::HandOver,
+        Begin::Check => look_and_install(place, dir, looks, failed, stop, from),
     }
 }
 
@@ -218,26 +264,6 @@ fn new_version_started(dir: &Path, place: &Place, note: Note, starts: u32) -> Ne
 pub fn confirm(dir: &Path, place: &Place) {
     remove_note(dir);
     place.clean();
-}
-
-fn look_and_install(
-    place: &Place,
-    dir: &Path,
-    looks: bool,
-    failed: Option<Version>,
-    stop: &StopSignal,
-    from: &Source,
-) -> Next {
-    if !will_check(looks, from) || stop.is_asked() {
-        return Next::Go(None);
-    }
-    match install_newer(place, dir, failed, stop, from) {
-        Some(()) => Next::HandOver,
-        None => {
-            place.drop_new();
-            Next::Go(None)
-        }
-    }
 }
 
 /// Looks for and installs a newer version. `None` if there is nothing to install.
@@ -622,9 +648,26 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_during_the_check_ends_well_before_make_ready() {
+    fn damaged_settings_stop_the_start_before_any_request_is_made() {
+        let _alone = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
         let rig = rig();
         fs::write(rig.dir.join("networks.json"), b"{ not json").unwrap();
+        let version = newer();
+        let new_bytes = script_content(&[echo(&version.to_string())]).into_bytes();
+        let archive = server_archive(version, &new_bytes);
+        let stand_in = release_server(version, archive);
+        let source = Source::stand_in(&stand_in.base());
+        let stop = StopSignal::new();
+        let ended = run::run_with(source, Some(rig.dir.clone()), &rig.place, stop);
+        assert_eq!(ended, Ended::Failed);
+        assert_eq!(stand_in.count(), 0, "GitHub was asked although the server cannot start");
+        assert_eq!(fs::read(rig.place.program()).unwrap(), rig.old);
+        assert!(!rig.dir.join(UPDATE_FILE).exists());
+    }
+
+    #[test]
+    fn a_stop_during_the_check_ends_well_and_installs_nothing() {
+        let rig = rig();
         let stand_in = StandIn::start(|_, _, _| {
             thread::sleep(Duration::from_secs(5));
         });
@@ -642,6 +685,33 @@ mod tests {
         assert_eq!(ended, Ended::Well);
         assert_eq!(fs::read(rig.place.program()).unwrap(), rig.old);
         assert!(!rig.dir.join(UPDATE_FILE).exists());
+    }
+
+    #[test]
+    fn a_stop_command_during_a_hanging_check_is_answered_well_at_once() {
+        let rig = rig();
+        let stand_in = StandIn::start(|_, _, _| {
+            thread::sleep(Duration::from_secs(5));
+        });
+        let source = Source::stand_in(&stand_in.base());
+        let stop = StopSignal::new();
+        let dir = rig.dir.clone();
+        let place = rig.place.clone();
+        let asking_stop = stop.clone();
+        let running = thread::spawn(move || {
+            run::run_with(source, Some(dir), &place, asking_stop)
+        });
+        wait_for("the check to arrive", || stand_in.count() >= 1);
+        let begun = Instant::now();
+        let reply = crate::server::control::send(
+            &rig.dir,
+            &crate::server::control::Request::Stop,
+            Duration::from_secs(2),
+        )
+        .expect("the stop is answered");
+        assert!(begun.elapsed() < Duration::from_secs(1), "stop took {:?}", begun.elapsed());
+        assert_eq!(reply.code, 0, "{reply:?}");
+        assert_eq!(running.join().unwrap(), Ended::Well);
     }
 
     #[test]

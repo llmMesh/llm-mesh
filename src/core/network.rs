@@ -162,7 +162,10 @@ impl Networks {
     }
 
     pub fn create(&mut self, name: &Hidden) {
-        if !self.can_change() {
+        if let Err(error) = self.can_change() {
+            if let Some(error) = error {
+                self.join_error = Some(error);
+            }
             return;
         }
         self.join_error = None;
@@ -177,7 +180,10 @@ impl Networks {
 
     /// `text` is an invitation or a bare code. The name in it is used if `name` is blank.
     pub fn join(&mut self, name: &Hidden, text: &Hidden) {
-        if !self.can_change() {
+        if let Err(error) = self.can_change() {
+            if let Some(error) = error {
+                self.join_error = Some(error);
+            }
             return;
         }
         self.join_error = None;
@@ -222,9 +228,13 @@ impl Networks {
     /// If it is the one chosen, the one after it is from now on, or the last one.
     pub fn leave(&mut self, id: NetworkId, now: Instant) {
         let Some(at) = self.joined.iter().position(|one| one.id == id) else { return };
-        if !self.can_change() {
+        if let Err(error) = self.can_change() {
+            if let Some(error) = error {
+                self.join_error = Some(error);
+            }
             return;
         }
+        self.join_error = None;
         self.joined.remove(at);
         self.left.insert(id);
         if self.chosen == Some(id) {
@@ -237,7 +247,7 @@ impl Networks {
     }
 
     pub fn choose(&mut self, id: NetworkId) {
-        if self.can_change() && self.is_joined(id) && self.chosen != Some(id) {
+        if self.can_change().is_ok() && self.is_joined(id) && self.chosen != Some(id) {
             self.chosen = Some(id);
             self.save();
         }
@@ -274,7 +284,7 @@ impl Networks {
     pub fn set_port_mapping(&mut self, port_mapping: bool) {
         if self.port_mapping != port_mapping {
             self.port_mapping = port_mapping;
-            if self.can_change() && !self.joined.is_empty() {
+            if self.can_change().is_ok() && !self.joined.is_empty() {
                 self.run();
             }
         }
@@ -426,7 +436,7 @@ impl Networks {
     /// until another copy is said to have it. Leaving a network writes under the rule of the
     /// networks file.
     fn may_write_names(&self, leaving: bool) -> bool {
-        if leaving { self.can_change() } else { self.is_on && self.holds_folder }
+        if leaving { self.can_change().is_ok() } else { self.is_on && self.holds_folder }
     }
 
     /// Writes what the names file is owed, if that is due.
@@ -450,9 +460,16 @@ impl Networks {
     }
 
     /// Not during first run, and not where another copy of the app has the networks: it would not
-    /// hear of the change, and its own next one would be lost.
-    fn can_change(&self) -> bool {
-        self.is_on && !matches!(self.node, Node::Failed(NodeProblem::InUse))
+    /// hear of the change, and its own next one would be lost. First run is `Err(None)`; another
+    /// copy with the node is `Err(Some(why))`.
+    fn can_change(&self) -> Result<(), Option<JoinError>> {
+        if !self.is_on {
+            return Err(None);
+        }
+        if matches!(self.node, Node::Failed(NodeProblem::InUse)) {
+            return Err(Some(JoinError::InUse));
+        }
+        Ok(())
     }
 
     fn is_joined(&self, id: NetworkId) -> bool {

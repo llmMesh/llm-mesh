@@ -298,6 +298,9 @@ fn handle_change(
                 Err(why) => return failed(why),
             };
             let snapshot = core.ask(Command::LeaveNetwork { id });
+            if let Some(error) = &snapshot.network.join_error {
+                return failed(join_sentence(error));
+            }
             if let Some(why) = networks_not_saved(&snapshot) {
                 return failed(why);
             }
@@ -575,6 +578,7 @@ fn join_sentence(error: &JoinError) -> String {
         JoinError::TooMany => format!(
             "This machine is in {MOST_NETWORKS} networks, the most it can be in. Leave one first."
         ),
+        JoinError::InUse => "Another copy of this app is using your networks.".to_owned(),
     }
 }
 

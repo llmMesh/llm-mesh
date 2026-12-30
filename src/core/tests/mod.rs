@@ -19,8 +19,8 @@ use crate::engines::{
 };
 use crate::network::life::{Membership, NodeControl};
 use crate::proxy::{
-    self, Asker, Endpoint, EventKind, Gate, LanCell, MayLeave, MembersCell, Opened, Outcome,
-    OwnStatus, ServedEngine, Server, ServingCell, Sink,
+    self, Asker, Endpoint, EventKind, Gate, LanCell, LanOpenFailure, MayLeave, MembersCell,
+    Opened, Outcome, OwnStatus, ServedEngine, Server, ServingCell, Sink,
 };
 
 mod engines;
@@ -49,6 +49,8 @@ struct FakeEndpoint {
     blocked: Mutex<HashMap<u16, PortProblem>>,
     /// The ports whose LAN listener cannot be opened.
     lan_blocked: Mutex<HashMap<u16, PortProblem>>,
+    /// Why putting 127.0.0.1 back fails, if it does.
+    loopback_blocked: Mutex<Option<PortProblem>>,
     did: Arc<Mutex<Vec<Did>>>,
     /// Called when the wide listener is tried, before the result is known.
     opening_lan: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -77,6 +79,14 @@ impl FakeEndpoint {
         self.lan_blocked.lock().unwrap().remove(&port);
     }
 
+    fn block_loopback(&self, problem: PortProblem) {
+        *self.loopback_blocked.lock().unwrap() = Some(problem);
+    }
+
+    fn free_loopback(&self) {
+        *self.loopback_blocked.lock().unwrap() = None;
+    }
+
     fn when_opening_lan(&self, observer: impl Fn() + Send + Sync + 'static) {
         *self.opening_lan.lock().unwrap() = Some(Box::new(observer));
     }
@@ -96,19 +106,26 @@ impl Endpoint for FakeEndpoint {
         Ok(Box::new(move || listener.serve()))
     }
 
-    fn open_lan(&self, port: u16) -> Result<(), PortProblem> {
+    fn open_lan(&self, port: u16) -> Result<(), LanOpenFailure> {
         self.did.lock().unwrap().push(Did::OpenLan(port));
         if let Some(observer) = self.opening_lan.lock().unwrap().as_ref() {
             observer();
         }
         match self.lan_blocked.lock().unwrap().get(&port) {
-            Some(problem) => Err(*problem),
+            Some(problem) => Err(LanOpenFailure {
+                lan: *problem,
+                loopback: *self.loopback_blocked.lock().unwrap(),
+            }),
             None => Ok(()),
         }
     }
 
-    fn close_lan(&self) {
+    fn close_lan(&self) -> Result<(), PortProblem> {
         self.did.lock().unwrap().push(Did::CloseLan);
+        match *self.loopback_blocked.lock().unwrap() {
+            Some(problem) => Err(problem),
+            None => Ok(()),
+        }
     }
 
     fn stop(&self) {
@@ -486,6 +503,20 @@ fn leave_unusable(deps: &mut CoreDeps, _: &Path) {
     std::fs::write(&deps.config_path, "{ not json").unwrap();
     deps.config = None;
     deps.config_set_aside = Some(deps.config_path.clone());
+}
+
+#[test]
+fn saving_the_same_settings_again_writes_no_config() {
+    let (h, temp) = harness(|_, _| {});
+    round_trip(&h);
+    let path = config_path(&temp);
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::create_dir(&path).unwrap();
+    h.send(Command::SaveSettings(h.latest().settings.clone()));
+    round_trip(&h);
+    assert!(h.latest().notices.is_empty(), "the unchanged config was written again");
 }
 
 #[test]

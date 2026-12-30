@@ -35,6 +35,16 @@ pub(super) const CONFIRM_WITHIN: Duration = Duration::from_secs(60);
 /// How long the log thread has to finish after the core ends.
 const LOGGER_WAIT: Duration = Duration::from_secs(2);
 
+/// How often the LAN is tried again when it is asked for but closed.
+///
+/// On Linux the wide listener cannot be opened beside 127.0.0.1, so each try has to close the
+/// loopback listener for a moment. It is tried every five minutes instead of every 30 seconds.
+#[cfg(not(windows))]
+const LAN_RETRY: Duration = Duration::from_secs(300);
+/// On Windows the wide listener comes beside 127.0.0.1 without closing it.
+#[cfg(windows)]
+const LAN_RETRY: Duration = Duration::from_secs(30);
+
 /// How long a stop waits for answers in progress, and how often the others are tried.
 #[derive(Clone, Copy)]
 pub struct Rhythm {
@@ -48,7 +58,7 @@ impl Rhythm {
     pub const REAL: Rhythm = Rhythm {
         stop_wait: Duration::from_secs(120),
         endpoint_every: Duration::from_secs(30),
-        lan_every: Duration::from_secs(30),
+        lan_every: LAN_RETRY,
         node_every: Duration::from_secs(60),
     };
 }
@@ -235,29 +245,37 @@ fn run_service_with(
             return Ended::Failed;
         }
     };
+    let _ending = Ending(steering.clone());
     super::log(format_args!(
         "server: version {}, settings in {}",
         Version::running(),
         dir.display()
     ));
-    let after = match update::at_start(place, &dir, looks, failed, &stop, &source) {
-        update::Next::HandOver => {
-            drop(listening);
-            drop(instance);
-            return after_update_ended(&stop);
-        }
-        update::Next::Go(after) => {
-            if stop.is_asked() {
-                drop(listening);
-                drop(instance);
-                return Ended::Well;
-            }
-            after
-        }
-    };
+    let begun = update::begin(place, &dir);
+    if matches!(begun, update::Begin::HandOver) {
+        return end_hand_over(&steering, listening, instance, &stop);
+    }
+    if stop.is_asked() {
+        return Ended::Well;
+    }
     if let Err(why) = folder::make_ready(&dir) {
         eprintln!("llm-mesh-server: {why}");
         return Ended::Failed;
+    }
+    let after = match begun {
+        update::Begin::HandOver => unreachable!(),
+        update::Begin::Go(after) => after,
+        update::Begin::Check => match update::look_and_install(
+            place, &dir, looks, failed, &stop, &source,
+        ) {
+            update::Next::HandOver => {
+                return end_hand_over(&steering, listening, instance, &stop);
+            }
+            update::Next::Go(after) => after,
+        },
+    };
+    if stop.is_asked() {
+        return Ended::Well;
     }
     let name = computer_name();
     let defaults = Config { display_name: name.clone(), ..Config::defaults() };
@@ -301,6 +319,29 @@ fn run_service_with(
     drop(steering);
     drop(instance);
     ended
+}
+
+/// Ends the clients that wait in `stop` however this start ends, after the control channel is open.
+struct Ending(Arc<Steering>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.mark_ended();
+    }
+}
+
+/// Finishes a start that is about to hand over. The clients that wait in `stop` are ended, the
+/// control channel and the settings lock are closed, and only then is a late stop looked at.
+pub(super) fn end_hand_over(
+    steering: &Steering,
+    listening: control::Listening,
+    instance: instance::Instance,
+    stop: &StopSignal,
+) -> Ended {
+    steering.mark_ended();
+    drop(listening);
+    drop(instance);
+    after_update_ended(stop)
 }
 
 /// After the swap or going back: a stop in the meantime ends this copy well, without a hand-over.

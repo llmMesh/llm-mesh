@@ -34,8 +34,8 @@ use tokio::time::sleep;
 use super::bodies::Bodies;
 use super::choose::{Offer, served};
 use super::contract::{
-    Endpoint, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeersLink, PortProblem,
-    ServingCell, Sink,
+    Endpoint, LanOpenFailure, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeersLink,
+    PortProblem, ServingCell, Sink,
 };
 use super::errors;
 use super::gate::Gate;
@@ -137,9 +137,60 @@ struct Running {
     orders: UnboundedSender<Order>,
     /// `None` once the thread has been waited for.
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The last listening failure that was said for each address, until it changes or a listener of
+    /// that address works again.
+    listen_trouble: ListenTrouble,
     /// The address of each listener opened so far, as the system gives it.
     #[cfg(test)]
     opened: Mutex<Vec<std::net::SocketAddr>>,
+}
+
+/// Which of the two addresses a listener uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ListenPlace {
+    Loopback,
+    Any,
+}
+
+/// Says a listening failure once for each address, until another reason comes or a listener of
+/// that address works again.
+#[derive(Default)]
+struct ListenTrouble {
+    loopback: Mutex<Option<String>>,
+    any: Mutex<Option<String>>,
+    #[cfg(test)]
+    said: Mutex<Vec<String>>,
+}
+
+impl ListenTrouble {
+    fn last(&self, place: ListenPlace) -> &Mutex<Option<String>> {
+        match place {
+            ListenPlace::Loopback => &self.loopback,
+            ListenPlace::Any => &self.any,
+        }
+    }
+
+    /// Whether `line` is new for `place` and is to be said. Remembers it either way.
+    fn accepts(&self, place: ListenPlace, line: &str) -> bool {
+        let mut last = self.last(place).lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_deref() == Some(line) {
+            return false;
+        }
+        *last = Some(line.to_owned());
+        #[cfg(test)]
+        self.said.lock().unwrap_or_else(PoisonError::into_inner).push(line.to_owned());
+        true
+    }
+
+    /// A listener of `place` works again: only its own last failure is forgotten.
+    fn works(&self, place: ListenPlace) {
+        *self.last(place).lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    #[cfg(test)]
+    fn said(&self) -> Vec<String> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 }
 
 enum Order {
@@ -148,9 +199,10 @@ enum Order {
     /// Serve on the wide listener as well, beside the narrow one.
     #[allow(dead_code)] // used by the core's LAN commands
     AddWide(StdListener, std_mpsc::Sender<Result<(), PortProblem>>),
-    /// Drop the wide listener, if there is one, and reply on which port it was.
+    /// Drop the wide listener, if there is one, and reply on which port it was and whether
+    /// 127.0.0.1 still listens.
     #[allow(dead_code)] // used by the core's LAN commands
-    DropWide(std_mpsc::Sender<Option<u16>>),
+    DropWide(std_mpsc::Sender<(Option<u16>, bool)>),
     /// Reply on the port of the wide listener, if there is one.
     #[allow(dead_code)] // used by the core's LAN commands
     WidePort(std_mpsc::Sender<Option<u16>>),
@@ -192,6 +244,7 @@ pub fn start(wiring: Wiring, limits: Limits) -> io::Result<Proxy> {
     Ok(Proxy(Arc::new(Running {
         orders,
         thread: Mutex::new(Some(thread)),
+        listen_trouble: ListenTrouble::default(),
         #[cfg(test)]
         opened: Mutex::default(),
     })))
@@ -199,10 +252,19 @@ pub fn start(wiring: Wiring, limits: Limits) -> io::Result<Proxy> {
 
 impl Endpoint for Proxy {
     fn open(&self, port: u16) -> Result<Opened, PortProblem> {
-        let listener = StdListener::bind(("127.0.0.1", port))
+        let listener = match StdListener::bind(("127.0.0.1", port))
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
-            .inspect_err(|e| eprintln!("proxy: cannot listen on 127.0.0.1:{port}: {e}"))
-            .map_err(|e| PortProblem::of(&e))?;
+        {
+            Ok(listener) => listener,
+            Err(e) => {
+                self.say_listen_failure(
+                    ListenPlace::Loopback,
+                    format!("proxy: cannot listen on 127.0.0.1:{port}: {e}"),
+                );
+                return Err(PortProblem::of(&e));
+            }
+        };
+        self.listen_works(ListenPlace::Loopback);
         #[cfg(test)]
         self.0.opened.lock().unwrap().push(listener.local_addr().unwrap());
         let orders = self.0.orders.clone();
@@ -212,57 +274,93 @@ impl Endpoint for Proxy {
         }))
     }
 
-    fn open_lan(&self, port: u16) -> Result<(), PortProblem> {
+    fn open_lan(&self, port: u16) -> Result<(), LanOpenFailure> {
         if self.wide_port() == Some(port) {
             return Ok(());
         }
         #[cfg(not(windows))]
         {
-            // 0.0.0.0 cannot take the port while 127.0.0.1 has it here.
-            let previous = self.drop_all()?;
+            // First see whether 0.0.0.0 can be had beside 127.0.0.1. Linux does not allow it
+            // while 127.0.0.1 has the port, but where it does there is no need to close it.
+            if let Ok(wide) = listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port) {
+                self.listen_works(ListenPlace::Any);
+                #[cfg(test)]
+                self.note(&wide);
+                return self
+                    .add_wide(wide)
+                    .map_err(|lan| LanOpenFailure { lan, loopback: None });
+            }
+            let previous = self
+                .drop_all()
+                .map_err(|lan| LanOpenFailure { lan, loopback: None })?;
             let wide = match listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port) {
-                Ok(wide) => wide,
+                Ok(wide) => {
+                    self.listen_works(ListenPlace::Any);
+                    wide
+                }
                 Err(e) => {
-                    eprintln!("proxy: cannot listen on 0.0.0.0:{port}: {e}");
+                    self.say_listen_failure(
+                        ListenPlace::Any,
+                        format!("proxy: cannot listen on 0.0.0.0:{port}: {e}"),
+                    );
                     let problem = PortProblem::of(&e);
-                    if let Some(previous) = previous {
-                        self.restore_narrow(previous);
-                    }
-                    return Err(problem);
+                    let loopback = match previous {
+                        Some(previous) => self.restore_narrow(previous).err(),
+                        None => None,
+                    };
+                    return Err(LanOpenFailure { lan: problem, loopback });
                 }
             };
             #[cfg(test)]
             self.note(&wide);
-            let result = self.add_wide(wide);
-            if result.is_err()
-                && let Some(previous) = previous
-            {
-                self.restore_narrow(previous);
+            match self.add_wide(wide) {
+                Ok(()) => Ok(()),
+                Err(lan) => {
+                    let loopback = match previous {
+                        Some(previous) => self.restore_narrow(previous).err(),
+                        None => None,
+                    };
+                    Err(LanOpenFailure { lan, loopback })
+                }
             }
-            result
         }
         #[cfg(windows)]
         {
             // The narrow listener stays; the wide one comes beside it.
-            let wide = listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
-                .inspect_err(|e| eprintln!("proxy: cannot listen on 0.0.0.0:{port}: {e}"))
-                .map_err(|e| PortProblem::of(&e))?;
+            let wide = match listen_on(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port) {
+                Ok(wide) => {
+                    self.listen_works(ListenPlace::Any);
+                    wide
+                }
+                Err(e) => {
+                    self.say_listen_failure(
+                        ListenPlace::Any,
+                        format!("proxy: cannot listen on 0.0.0.0:{port}: {e}"),
+                    );
+                    return Err(LanOpenFailure { lan: PortProblem::of(&e), loopback: None });
+                }
+            };
             #[cfg(test)]
             self.note(&wide);
-            self.add_wide(wide)
+            self.add_wide(wide).map_err(|lan| LanOpenFailure { lan, loopback: None })
         }
     }
 
-    fn close_lan(&self) {
+    fn close_lan(&self) -> Result<(), PortProblem> {
         #[cfg(windows)]
         {
             // The narrow listener stayed all along.
             let _ = self.drop_wide();
+            Ok(())
         }
         #[cfg(not(windows))]
         {
-            let Some(port) = self.drop_wide() else { return };
-            self.restore_narrow(port);
+            let (port, narrow_still_there) = self.drop_wide();
+            let Some(port) = port else { return Ok(()) };
+            if narrow_still_there {
+                return Ok(());
+            }
+            self.restore_narrow(port)
         }
     }
 
@@ -283,12 +381,22 @@ impl Proxy {
 
     #[cfg(not(windows))]
     #[allow(dead_code)] // used by the core's LAN commands
-    fn restore_narrow(&self, port: u16) {
+    fn restore_narrow(&self, port: u16) -> Result<(), PortProblem> {
         match listen_on(IpAddr::V4(Ipv4Addr::LOCALHOST), port) {
             Ok(narrow) => {
-                self.0.orders.send(Order::Serve(narrow)).ok();
+                self.listen_works(ListenPlace::Loopback);
+                self.0
+                    .orders
+                    .send(Order::Serve(narrow))
+                    .map_err(|_| PortProblem::Other)
             }
-            Err(e) => eprintln!("proxy: cannot listen on 127.0.0.1:{port}: {e}"),
+            Err(e) => {
+                self.say_listen_failure(
+                    ListenPlace::Loopback,
+                    format!("proxy: cannot listen on 127.0.0.1:{port}: {e}"),
+                );
+                Err(PortProblem::of(&e))
+            }
         }
     }
 
@@ -303,12 +411,22 @@ impl Proxy {
     }
 
     #[allow(dead_code)] // used by the core's LAN commands
-    fn drop_wide(&self) -> Option<u16> {
+    fn drop_wide(&self) -> (Option<u16>, bool) {
         let (done, reply) = std_mpsc::channel();
         if self.0.orders.send(Order::DropWide(done)).is_err() {
-            return None;
+            return (None, false);
         }
-        reply.recv().ok().flatten()
+        reply.recv().unwrap_or((None, false))
+    }
+
+    fn say_listen_failure(&self, place: ListenPlace, line: String) {
+        if self.0.listen_trouble.accepts(place, &line) {
+            eprintln!("{line}");
+        }
+    }
+
+    fn listen_works(&self, place: ListenPlace) {
+        self.0.listen_trouble.works(place);
     }
 
     #[allow(dead_code)] // used by the core's LAN commands
@@ -344,6 +462,11 @@ impl Proxy {
     /// The address of each listener opened so far, in order.
     pub fn opened(&self) -> Vec<std::net::SocketAddr> {
         self.0.opened.lock().unwrap().clone()
+    }
+
+    /// The listening failures that were said on standard error.
+    pub fn listen_failures(&self) -> Vec<String> {
+        self.0.listen_trouble.said()
     }
 
     /// Has it answer on a stream that is no TCP connection.
@@ -413,7 +536,7 @@ async fn serve(mut orders: UnboundedReceiver<Order>, app: App) {
                         .take()
                         .and_then(|listener| listener.local_addr().ok())
                         .map(|address| address.port());
-                    done.send(port).ok();
+                    done.send((port, narrow.is_some())).ok();
                 }
                 Some(Order::WidePort(done)) => {
                     let port = wide
@@ -777,4 +900,27 @@ fn unread(request: &Request, answer: Response) -> Response {
 pub fn closing(mut answer: Response) -> Response {
     answer.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ListenPlace, ListenTrouble};
+
+    #[test]
+    fn a_listening_failure_is_said_once_for_each_address_until_it_changes_or_works_again() {
+        let said = ListenTrouble::default();
+        let loopback = "proxy: cannot listen on 127.0.0.1:4010: address in use";
+        assert!(said.accepts(ListenPlace::Loopback, loopback));
+        assert!(!said.accepts(ListenPlace::Loopback, loopback));
+        let any = "proxy: cannot listen on 0.0.0.0:4010: address in use";
+        assert!(said.accepts(ListenPlace::Any, any), "another address is said once too");
+        assert!(!said.accepts(ListenPlace::Any, any));
+        let other = "proxy: cannot listen on 127.0.0.1:4010: permission denied";
+        assert!(said.accepts(ListenPlace::Loopback, other), "a new reason is said");
+        said.works(ListenPlace::Loopback);
+        assert!(said.accepts(ListenPlace::Loopback, other), "it is said again after it worked");
+        assert!(!said.accepts(ListenPlace::Any, any), "loopback working keeps the other failure");
+        said.works(ListenPlace::Any);
+        assert!(said.accepts(ListenPlace::Any, any), "it is said again after its own address worked");
+    }
 }

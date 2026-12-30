@@ -174,11 +174,13 @@ impl Endpoint for NoEndpoint {
         Err(PortProblem::Other)
     }
 
-    fn open_lan(&self, _port: u16) -> Result<(), PortProblem> {
-        Err(PortProblem::Other)
+    fn open_lan(&self, _port: u16) -> Result<(), crate::proxy::LanOpenFailure> {
+        Err(crate::proxy::LanOpenFailure { lan: PortProblem::Other, loopback: None })
     }
 
-    fn close_lan(&self) {}
+    fn close_lan(&self) -> Result<(), PortProblem> {
+        Ok(())
+    }
 
     fn stop(&self) {}
 }

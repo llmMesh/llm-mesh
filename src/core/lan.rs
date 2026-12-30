@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::state::{LanProblem, LanView};
 use crate::network::invitation::Hidden;
 use crate::private_file::{Contents, Loaded, Store};
-use crate::proxy::{Endpoint, LanCell, LanKey};
+use crate::proxy::{Endpoint, LanCell, LanKey, PortProblem};
 
 /// The key as it stands in `lan-key.json`.
 #[derive(Clone, PartialEq, Eq)]
@@ -44,6 +44,12 @@ impl Contents for SavedKey {
     fn is_same(&self, other: &Self) -> bool {
         self == other
     }
+}
+
+/// Whether 127.0.0.1 is still listening after the LAN did not open.
+pub struct LanFailure {
+    /// `Some` when the narrow listener could not be put back.
+    pub loopback: Option<PortProblem>,
 }
 
 pub struct Lan {
@@ -82,7 +88,7 @@ impl Lan {
     /// Makes the key if there is none yet, saves it first, puts it in the cell, and opens the
     /// wide listener. On a failure the LAN stays closed and the key, if it was kept, is out of
     /// the cell.
-    pub fn open(&mut self, port: u16) -> bool {
+    pub fn open(&mut self, port: u16) -> Result<(), LanFailure> {
         let key = match &self.key {
             Some(key) => key.clone(),
             None => {
@@ -91,12 +97,12 @@ impl Lan {
                     Err(e) => {
                         eprintln!("lan: cannot make a key: {e}");
                         self.fail(LanProblem::KeyNotSaved);
-                        return false;
+                        return Err(LanFailure { loopback: None });
                     }
                 };
                 if self.store.save(SavedKey(key.clone())).is_err() {
                     self.fail(LanProblem::KeyNotSaved);
-                    return false;
+                    return Err(LanFailure { loopback: None });
                 }
                 self.key = Some(key.clone());
                 key
@@ -107,21 +113,23 @@ impl Lan {
             Ok(()) => {
                 self.on = true;
                 self.problem = None;
-                true
+                Ok(())
             }
-            Err(reason) => {
-                self.fail(LanProblem::Port(reason));
-                false
+            Err(failure) => {
+                self.fail(LanProblem::Port(failure.lan));
+                Err(LanFailure { loopback: failure.loopback })
             }
         }
     }
 
-    /// Empties the cell and closes the wide listener. The key stays.
-    pub fn close(&mut self) {
+    /// Empties the cell and closes the wide listener. The key stays. An error says that
+    /// 127.0.0.1 could not be put back.
+    pub fn close(&mut self) -> Result<(), PortProblem> {
         self.cell.set(None);
-        self.endpoint.close_lan();
+        let loopback = self.endpoint.close_lan();
         self.on = false;
         self.problem = None;
+        loopback
     }
 
     /// Replaces the key in the file. The old one stays in the cell until the new one is saved.

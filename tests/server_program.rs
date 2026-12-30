@@ -7,6 +7,13 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::net::TcpStream;
+#[cfg(unix)]
+use std::sync::{Arc, Condvar, Mutex};
+
 fn server() -> PathBuf {
     std::env::var_os("LLM_MESH_SERVER_PROGRAM")
         .filter(|path| !path.is_empty())
@@ -147,6 +154,164 @@ fn an_invitation_in_the_wrong_place_is_refused_and_not_repeated() {
 
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+#[cfg(unix)]
+fn settings_with_engine(port: u16, engine_port: u16) -> tempfile::TempDir {
+    let temp = settings_with_config(port);
+    let path = temp.path().join("config.json");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["engines"] = serde_json::json!([
+        {"address": format!("127.0.0.1:{engine_port}"), "name": "llama.cpp"}
+    ]);
+    fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    temp
+}
+
+#[cfg(unix)]
+struct SlowEngine {
+    port: u16,
+    started: std::sync::mpsc::Receiver<()>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+#[cfg(unix)]
+impl SlowEngine {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let engine_release = release.clone();
+        thread::spawn(move || {
+            for connection in listener.incoming() {
+                let Ok(mut stream) = connection else { break };
+                let started = started_tx.clone();
+                let release = engine_release.clone();
+                thread::spawn(move || answer_engine(&mut stream, &started, &release));
+            }
+        });
+        Self { port, started, release }
+    }
+
+    fn wait_for_answer(&self) {
+        self.started
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the answer has begun");
+    }
+
+    fn let_answer_go(&self) {
+        let (lock, changed) = &*self.release;
+        *lock.lock().unwrap() = true;
+        changed.notify_all();
+    }
+}
+
+#[cfg(unix)]
+fn read_request(stream: &mut TcpStream) -> std::io::Result<(String, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Err(std::io::Error::other("closed before the request"));
+        }
+        buf.extend_from_slice(&chunk[..read]);
+        if let Some(at) = buf.windows(4).position(|window| window == b"\r\n\r\n".as_slice()) {
+            let head = String::from_utf8_lossy(&buf[..at]).into_owned();
+            let first = head.lines().next().unwrap_or("").to_owned();
+            let length = head
+                .lines()
+                .skip(1)
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let total = at + 4 + length;
+            while buf.len() < total {
+                let read = stream.read(&mut chunk)?;
+                if read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let body = buf[at + 4..total.min(buf.len())].to_vec();
+            return Ok((first, body));
+        }
+    }
+}
+
+#[cfg(unix)]
+fn respond(stream: &mut TcpStream, status: &str, extra: &str, body: &str) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
+}
+
+#[cfg(unix)]
+fn answer_engine(
+    stream: &mut TcpStream,
+    started: &std::sync::mpsc::Sender<()>,
+    release: &Arc<(Mutex<bool>, Condvar)>,
+) {
+    let Ok((first, _body)) = read_request(stream) else { return };
+    if first.starts_with("GET /v1/models") {
+        let body = r#"{"data":[{"id":"fake-model","status":{"value":"loaded"}}]}"#;
+        let _ = respond(stream, "200 OK", "Server: llama.cpp\r\n", body);
+    } else if first.starts_with("POST /v1/chat/completions") {
+        started.send(()).ok();
+        let (lock, changed) = &**release;
+        let mut go = lock.lock().unwrap();
+        while !*go {
+            go = changed.wait(go).unwrap();
+        }
+        let body = r#"{"choices":[{"finish_reason":"stop","index":0,"message":{"role":"assistant","content":"filler words"}}],"object":"chat.completion"}"#;
+        let _ = respond(stream, "200 OK", "", body);
+    } else {
+        let _ = respond(stream, "404 Not Found", "", r#"{"error":"not found"}"#);
+    }
+}
+
+#[cfg(unix)]
+fn chat_once(port: u16) -> std::io::Result<(String, String)> {
+    let body = r#"{"model":"fake-model","stream":false,"messages":[{"role":"user","content":"filler"}]}"#;
+    let mut stream = TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes())?;
+    stream.flush()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, response_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    Ok((head.lines().next().unwrap_or("").to_owned(), response_body.to_owned()))
+}
+
+#[cfg(unix)]
+fn wait_known_engine(dir: &Path, model: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let out = tell(dir, &["engine", "list"]);
+        if out.status.code() == Some(0)
+            && String::from_utf8_lossy(&out.stdout).contains(model)
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the engine was not found: {out:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn settings_with_config(port: u16) -> tempfile::TempDir {
@@ -352,6 +517,103 @@ fn the_real_server_stops_on_sigterm() {
     // SAFETY: `pid` is this test's own child, which is still running.
     let sent = unsafe { libc::kill(pid, libc::SIGTERM) };
     assert_eq!(sent, 0);
+    let exit = server_process.wait_exit(Duration::from_secs(20));
+    assert_eq!(exit.and_then(|status| status.code()), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_server_stops_on_sighup() {
+    let port = free_port();
+    let temp = settings_with_config(port);
+    let dir = temp.path();
+    let mut server_process = ServerProcess::start(dir);
+    wait_ready(dir, port);
+    let pid = server_process.child.id() as i32;
+    // SAFETY: `pid` is this test's own child, which is still running.
+    let sent = unsafe { libc::kill(pid, libc::SIGHUP) };
+    assert_eq!(sent, 0);
+    let exit = server_process.wait_exit(Duration::from_secs(20));
+    assert_eq!(exit.and_then(|status| status.code()), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn two_sighups_during_an_answer_let_it_arrive_whole() {
+    let engine = SlowEngine::start();
+    let port = free_port();
+    let temp = settings_with_engine(port, engine.port);
+    let dir = temp.path();
+    let mut server_process = ServerProcess::start(dir);
+    wait_ready(dir, port);
+    wait_known_engine(dir, "fake-model");
+    let client = thread::spawn(move || chat_once(port));
+    engine.wait_for_answer();
+    let pid = server_process.child.id() as i32;
+    // SAFETY: `pid` is this test's own child, which is still running.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = tell(dir, &["status"]);
+        if String::from_utf8_lossy(&status.stdout).contains("Stopping") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the server did not start stopping: {status:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+    // SAFETY: `pid` is this test's own child, which is still running.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGHUP) }, 0);
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        server_process.child.try_wait().unwrap().is_none(),
+        "the second SIGHUP cut off the answer"
+    );
+    engine.let_answer_go();
+    let (status, body) = client.join().unwrap().expect("the answer arrived");
+    assert!(status.contains(" 200 "), "{status}: {body}");
+    assert!(body.contains("filler words"), "{body}");
+    let exit = server_process.wait_exit(Duration::from_secs(20));
+    assert_eq!(exit.and_then(|status| status.code()), Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_server_keeps_ignoring_sighup_when_it_was_ignored() {
+    use std::os::unix::process::CommandExt;
+
+    let port = free_port();
+    let temp = settings_with_config(port);
+    let dir = temp.path();
+    let mut command = Command::new(server());
+    command
+        .args(["run", "--config-dir"])
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: `pre_exec` runs the closure in the child between fork and exec, as `nohup` does
+    // for SIGHUP; the closure only calls `signal` and returns.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let child = command.spawn().expect("start the server");
+    let mut server_process = ServerProcess { child };
+    wait_ready(dir, port);
+    let pid = server_process.child.id() as i32;
+    // SAFETY: `pid` is this test's own child, which is still running.
+    let sent = unsafe { libc::kill(pid, libc::SIGHUP) };
+    assert_eq!(sent, 0);
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        server_process.child.try_wait().unwrap().is_none(),
+        "SIGHUP ignored at the start still stopped the server"
+    );
+    let status = tell(dir, &["status"]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    assert_eq!(tell(dir, &["stop"]).status.code(), Some(0));
     let exit = server_process.wait_exit(Duration::from_secs(20));
     assert_eq!(exit.and_then(|status| status.code()), Some(0));
 }

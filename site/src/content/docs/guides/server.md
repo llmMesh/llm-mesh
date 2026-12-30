@@ -42,11 +42,11 @@ Commands other than `run`, `service`, `version` and `help` need the running prog
 llm-mesh-server run
 ```
 
-`run` is also what no argument does. The server runs in the foreground until `stop`, Ctrl+C or a signal stops it. It lets answers in progress finish for up to two minutes, then cuts off what is left and logs how many answers were cut off. A second signal ends the wait at once.
+`run` is also what no argument does. The server runs in the foreground until `stop`, Ctrl+C or a signal stops it. It lets answers in progress finish for up to two minutes, then cuts off what is left and logs how many answers were cut off. Only a second Ctrl+C or SIGTERM ends the wait at once.
 
 The first start takes the computer's name as its display name, or `server` if it has none, and uses port 4010. No engine is used before `engine add`.
 
-A console is for trying it. Closing the console ends the program: on Windows it has about 5 seconds, whatever it is doing, so answers in progress are cut off; on Linux the terminal's hang-up ends it. Settings and networks that were saved stay; only the answers in progress are lost. Use systemd on Linux or the Windows service for a server that runs day and night.
+A console is for trying it. Closing the console stops the program. On Windows it has about 5 seconds, whatever it is doing, so answers in progress are cut off. On Linux closing the terminal sends SIGHUP, which stops it in the same orderly way as Ctrl+C: answers in progress finish for up to two minutes, and only a second Ctrl+C or SIGTERM ends the wait at once, unless SIGHUP was ignored when it started, as `nohup` does, in which case closing the terminal leaves it running. Settings and networks that were saved stay; only the answers in progress that were cut off are lost. Use systemd on Linux or the Windows service for a server that runs day and night.
 
 ## Linux with systemd
 

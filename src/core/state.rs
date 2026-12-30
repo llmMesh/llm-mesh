@@ -329,6 +329,8 @@ pub enum JoinError {
     Code(String),
     /// This machine is in [`MOST_NETWORKS`] already.
     TooMany,
+    /// Another copy has the settings folder and the networks in it.
+    InUse,
 }
 
 /// The networks this machine is in, and who else is.

@@ -46,6 +46,8 @@ const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 const START_WAIT: Duration = Duration::from_secs(30);
 /// How long the service is watched after it says that it runs.
 const START_STEADY: Duration = Duration::from_secs(3);
+/// How long the service has to run again after a stop that is a hand-over.
+const HAND_OVER_WAIT: Duration = Duration::from_secs(90);
 /// How long a stop may take, and how long Windows waits for it at shutdown.
 pub(super) const SHUTDOWN_WAIT: Duration = Duration::from_secs(150);
 /// How often the failure action is repeated: Windows repeats the last action after the list.
@@ -114,7 +116,7 @@ trait Steps {
     ) -> Result<(), RightsFailure>;
     fn folder_names_again(&mut self, folder: &Path) -> Result<(), String>;
     fn start(&mut self) -> Result<(), String>;
-    fn wait_running(&mut self, within: Duration) -> Result<(), String>;
+    fn wait_running(&mut self, within: Duration, log: &Path) -> Result<(), String>;
     fn wait_stays_running(&mut self, within: Duration, log: &Path) -> Result<(), String>;
     fn remove_service(&mut self) -> Result<(), String>;
 }
@@ -186,8 +188,9 @@ fn install_steps(
         }
         steps.folder_names_again(program_folder)?;
         steps.start()?;
-        steps.wait_running(START_WAIT)?;
-        steps.wait_stays_running(START_STEADY, &config_dir.join(super::log::LOG_FILE))?;
+        let log = config_dir.join(super::log::LOG_FILE);
+        steps.wait_running(START_WAIT, &log)?;
+        steps.wait_stays_running(START_STEADY, &log)?;
         Ok(())
     })();
     if let Err(mut message) = result {
@@ -859,6 +862,94 @@ fn stopped_startup_message(log: &Path) -> String {
     format!("The service stopped again at once. See {}.", log.display())
 }
 
+/// Said when a hand-over did not bring the service back within `HAND_OVER_WAIT`.
+fn hand_over_failed(log: &Path) -> String {
+    format!(
+        "The service stopped for an update and was not running after {} seconds. See {}.",
+        HAND_OVER_WAIT.as_secs(),
+        log.display()
+    )
+}
+
+/// Waits for the service to say that it runs. While `update.json` is in the settings folder, a
+/// stop is a hand-over: wait up to `HAND_OVER_WAIT` for it to run again.
+fn wait_for_running<L, N, S>(
+    within: Duration,
+    note: &Path,
+    log: &Path,
+    mut look: L,
+    mut now: N,
+    mut sleep: S,
+) -> Result<(), String>
+where
+    L: FnMut() -> Result<ServiceState, String>,
+    N: FnMut() -> Instant,
+    S: FnMut(Duration),
+{
+    let start_until = now() + within;
+    let mut hand_over_until: Option<Instant> = None;
+    loop {
+        let state = look()?;
+        if state == ServiceState::Running {
+            return Ok(());
+        }
+        if note.exists() {
+            let deadline = *hand_over_until.get_or_insert_with(|| now() + HAND_OVER_WAIT);
+            if now() >= deadline {
+                return Err(hand_over_failed(log));
+            }
+        } else if state == ServiceState::Stopped {
+            return Err("The service stopped while it was starting.".to_owned());
+        } else if now() >= start_until {
+            return Err(format!(
+                "The service was not running after {} seconds.",
+                within.as_secs()
+            ));
+        }
+        sleep(POLL);
+    }
+}
+
+/// Watches the service for `within`. While `update.json` is in the settings folder, a stop is a
+/// hand-over: wait up to `HAND_OVER_WAIT` for it to run again, then watch for `within` again.
+fn watch_stays_running<L, N, S>(
+    within: Duration,
+    note: &Path,
+    log: &Path,
+    mut look: L,
+    mut now: N,
+    mut sleep: S,
+) -> Result<(), String>
+where
+    L: FnMut() -> Result<ServiceState, String>,
+    N: FnMut() -> Instant,
+    S: FnMut(Duration),
+{
+    let mut steady_until = now() + within;
+    let mut hand_over_until: Option<Instant> = None;
+    loop {
+        let state = look()?;
+        if state == ServiceState::Running {
+            if hand_over_until.take().is_some() {
+                steady_until = now() + within;
+            }
+            if now() >= steady_until {
+                return Ok(());
+            }
+        } else if note.exists() {
+            let deadline = *hand_over_until.get_or_insert_with(|| now() + HAND_OVER_WAIT);
+            if now() >= deadline {
+                return Err(hand_over_failed(log));
+            }
+        } else if state == ServiceState::Stopped {
+            return Err(stopped_startup_message(log));
+        } else if now() >= steady_until {
+            return Ok(());
+        }
+        sleep(POLL);
+    }
+}
+
 /// Whether this console is elevated.
 fn is_elevated() -> io::Result<bool> {
     let mut token: HANDLE = std::ptr::null_mut();
@@ -1006,29 +1097,25 @@ impl Steps for System {
         }
     }
 
-    fn wait_running(&mut self, within: Duration) -> Result<(), String> {
+    fn wait_running(&mut self, within: Duration, log: &Path) -> Result<(), String> {
         let manager = self.manager()?;
         let service = manager
             .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
             .map_err(|error| format!("Cannot look at the service: {error}"))?;
-        let deadline = Instant::now() + within;
-        loop {
-            let status = service
-                .query_status()
-                .map_err(|error| format!("Cannot look at the service: {error}"))?;
-            match status.current_state {
-                ServiceState::Running => return Ok(()),
-                ServiceState::Stopped => return Err("The service stopped while it was starting.".to_owned()),
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                return Err(format!(
-                    "The service was not running after {} seconds.",
-                    within.as_secs()
-                ));
-            }
-            std::thread::sleep(POLL);
-        }
+        let note = log.with_file_name(crate::server::update::UPDATE_FILE);
+        wait_for_running(
+            within,
+            &note,
+            log,
+            || {
+                service
+                    .query_status()
+                    .map(|status| status.current_state)
+                    .map_err(|error| format!("Cannot look at the service: {error}"))
+            },
+            Instant::now,
+            std::thread::sleep,
+        )
     }
 
     fn wait_stays_running(&mut self, within: Duration, log: &Path) -> Result<(), String> {
@@ -1036,19 +1123,20 @@ impl Steps for System {
         let service = manager
             .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
             .map_err(|error| format!("Cannot look at the service: {error}"))?;
-        let deadline = Instant::now() + within;
-        loop {
-            let status = service
-                .query_status()
-                .map_err(|error| format!("Cannot look at the service: {error}"))?;
-            if status.current_state == ServiceState::Stopped {
-                return Err(stopped_startup_message(log));
-            }
-            if Instant::now() >= deadline {
-                return Ok(());
-            }
-            std::thread::sleep(POLL);
-        }
+        let note = log.with_file_name(crate::server::update::UPDATE_FILE);
+        watch_stays_running(
+            within,
+            &note,
+            log,
+            || {
+                service
+                    .query_status()
+                    .map(|status| status.current_state)
+                    .map_err(|error| format!("Cannot look at the service: {error}"))
+            },
+            Instant::now,
+            std::thread::sleep,
+        )
     }
 
     fn remove_service(&mut self) -> Result<(), String> {
@@ -1700,6 +1788,30 @@ mod tests {
         spec: Option<ServiceSpec>,
         no_links_seen: usize,
         log_path: Option<PathBuf>,
+        running_watch: Option<Vec<ServiceState>>,
+        watch: Option<Vec<ServiceState>>,
+    }
+
+    struct FakeWatch {
+        now: Instant,
+        at: usize,
+        states: Vec<ServiceState>,
+    }
+
+    impl FakeWatch {
+        fn state(&mut self) -> Result<ServiceState, String> {
+            let at = self.at.min(self.states.len().saturating_sub(1));
+            self.at += 1;
+            Ok(self.states[at])
+        }
+
+        fn now(&self) -> Instant {
+            self.now
+        }
+
+        fn sleep(&mut self, within: Duration) {
+            self.now += within;
+        }
     }
 
     impl FakeSteps {
@@ -1787,21 +1899,166 @@ mod tests {
         fn start(&mut self) -> Result<(), String> {
             self.record("start")
         }
-        fn wait_running(&mut self, _within: Duration) -> Result<(), String> {
-            self.record("wait_running")
+        fn wait_running(&mut self, within: Duration, log: &Path) -> Result<(), String> {
+            self.record("wait_running")?;
+            let Some(states) = self.running_watch.take() else { return Ok(()) };
+            let clock = std::rc::Rc::new(std::cell::RefCell::new(FakeWatch {
+                now: Instant::now(),
+                at: 0,
+                states,
+            }));
+            let (look_clock, now_clock, sleep_clock) =
+                (clock.clone(), clock.clone(), clock.clone());
+            let note = log.with_file_name(crate::server::update::UPDATE_FILE);
+            wait_for_running(
+                within,
+                &note,
+                log,
+                move || look_clock.borrow_mut().state(),
+                move || now_clock.borrow().now(),
+                move |within| sleep_clock.borrow_mut().sleep(within),
+            )
         }
-        fn wait_stays_running(&mut self, _within: Duration, log: &Path) -> Result<(), String> {
+        fn wait_stays_running(&mut self, within: Duration, log: &Path) -> Result<(), String> {
             self.log_path = Some(log.to_path_buf());
             self.calls.push("wait_stays_running".to_owned());
             if self.fail_at.as_deref() == Some("wait_stays_running") {
-                Err(stopped_startup_message(log))
-            } else {
-                Ok(())
+                return Err(stopped_startup_message(log));
             }
+            let Some(states) = self.watch.take() else { return Ok(()) };
+            let clock = std::rc::Rc::new(std::cell::RefCell::new(FakeWatch {
+                now: Instant::now(),
+                at: 0,
+                states,
+            }));
+            let (look_clock, now_clock, sleep_clock) =
+                (clock.clone(), clock.clone(), clock.clone());
+            let note = log.with_file_name(crate::server::update::UPDATE_FILE);
+            watch_stays_running(
+                within,
+                &note,
+                log,
+                move || look_clock.borrow_mut().state(),
+                move || now_clock.borrow().now(),
+                move |within| sleep_clock.borrow_mut().sleep(within),
+            )
         }
         fn remove_service(&mut self) -> Result<(), String> {
             self.record("remove_service")
         }
+    }
+
+    #[test]
+    fn install_keeps_the_service_when_its_first_start_hands_over() {
+        let temp = tempdir().unwrap();
+        let config_dir = temp.path();
+        fs::write(
+            config_dir.join(crate::server::update::UPDATE_FILE),
+            b"{\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"starts\":0}",
+        )
+        .unwrap();
+        let program = PathBuf::from(r"C:\Program Files\LLM Mesh\llm-mesh-server.exe");
+        let program_folder = program.parent().unwrap();
+        let mut steps = FakeSteps {
+            watch: Some(vec![ServiceState::Stopped, ServiceState::Running]),
+            ..FakeSteps::default()
+        };
+        install_steps(&mut steps, &program, program_folder, config_dir, "S-1-5-21-1").unwrap();
+        assert!(steps.calls.contains(&"wait_stays_running".to_owned()));
+        assert!(!steps.calls.contains(&"remove_service".to_owned()));
+    }
+
+    #[test]
+    fn install_keeps_the_service_when_the_hand_over_comes_before_wait_running() {
+        let temp = tempdir().unwrap();
+        let config_dir = temp.path();
+        fs::write(
+            config_dir.join(crate::server::update::UPDATE_FILE),
+            b"{\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"starts\":0}",
+        )
+        .unwrap();
+        let program = PathBuf::from(r"C:\Program Files\LLM Mesh\llm-mesh-server.exe");
+        let program_folder = program.parent().unwrap();
+        let mut steps = FakeSteps {
+            running_watch: Some(vec![ServiceState::Stopped, ServiceState::Running]),
+            ..FakeSteps::default()
+        };
+        install_steps(&mut steps, &program, program_folder, config_dir, "S-1-5-21-1").unwrap();
+        assert!(steps.calls.contains(&"wait_running".to_owned()));
+        assert!(!steps.calls.contains(&"remove_service".to_owned()));
+    }
+
+    #[test]
+    fn waiting_for_the_service_to_start_gives_up_after_ninety_seconds_with_the_note() {
+        let temp = tempdir().unwrap();
+        let note = temp.path().join(crate::server::update::UPDATE_FILE);
+        fs::write(&note, b"{\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"starts\":0}").unwrap();
+        let log = temp.path().join("server.log");
+        let start = Instant::now();
+        let clock = std::rc::Rc::new(std::cell::RefCell::new(FakeWatch {
+            now: start,
+            at: 0,
+            states: vec![ServiceState::Stopped],
+        }));
+        let (look_clock, now_clock, sleep_clock) =
+            (clock.clone(), clock.clone(), clock.clone());
+        let error = wait_for_running(
+            START_WAIT,
+            &note,
+            &log,
+            move || look_clock.borrow_mut().state(),
+            move || now_clock.borrow().now(),
+            move |within| sleep_clock.borrow_mut().sleep(within),
+        )
+        .unwrap_err();
+        assert!(error.contains("after 90 seconds"), "{error}");
+        assert!(error.contains(&log.display().to_string()), "{error}");
+        assert_eq!(clock.borrow().now.duration_since(start), HAND_OVER_WAIT);
+    }
+
+    #[test]
+    fn watching_a_service_that_stays_stopped_for_an_update_gives_up_after_ninety_seconds() {
+        let temp = tempdir().unwrap();
+        let note = temp.path().join(crate::server::update::UPDATE_FILE);
+        fs::write(&note, b"{\"from\":\"0.1.0\",\"to\":\"0.2.0\",\"starts\":0}").unwrap();
+        let log = temp.path().join("server.log");
+        let start = Instant::now();
+        let clock = std::rc::Rc::new(std::cell::RefCell::new(FakeWatch {
+            now: start,
+            at: 0,
+            states: vec![ServiceState::Stopped],
+        }));
+        let (look_clock, now_clock, sleep_clock) =
+            (clock.clone(), clock.clone(), clock.clone());
+        let error = watch_stays_running(
+            START_STEADY,
+            &note,
+            &log,
+            move || look_clock.borrow_mut().state(),
+            move || now_clock.borrow().now(),
+            move |within| sleep_clock.borrow_mut().sleep(within),
+        )
+        .unwrap_err();
+        assert!(error.contains("after 90 seconds"), "{error}");
+        assert!(error.contains(&log.display().to_string()), "{error}");
+        assert_eq!(clock.borrow().now.duration_since(start), HAND_OVER_WAIT);
+    }
+
+    #[test]
+    fn install_takes_the_service_away_when_it_stops_without_an_update_note() {
+        let temp = tempdir().unwrap();
+        let config_dir = temp.path();
+        let program = PathBuf::from(r"C:\Program Files\LLM Mesh\llm-mesh-server.exe");
+        let program_folder = program.parent().unwrap();
+        let mut steps = FakeSteps {
+            watch: Some(vec![ServiceState::Stopped]),
+            ..FakeSteps::default()
+        };
+        let error =
+            install_steps(&mut steps, &program, program_folder, config_dir, "S-1-5-21-1")
+                .unwrap_err();
+        assert!(error.contains("The service stopped again at once"), "{error}");
+        assert!(steps.calls.contains(&"remove_service".to_owned()));
     }
 
     #[test]

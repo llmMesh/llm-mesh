@@ -440,6 +440,8 @@ struct Core {
     config_set_aside: Option<PathBuf>,
     /// The last write of the config file failed.
     save_failed: bool,
+    /// The config as it was last written or read from the file.
+    saved_config: Option<Config>,
     config: Config,
     first_run: bool,
     endpoint: Arc<dyn Endpoint>,
@@ -465,11 +467,12 @@ struct Core {
 
 impl Core {
     fn new(deps: CoreDeps, snapshots: UnboundedSender<Arc<Snapshot>>) -> Self {
+        let saved_config = deps.config.clone();
         let first_run = deps.config.is_none();
         let mut config = deps.config.unwrap_or(deps.defaults);
         deps.may_leave.set(config.overflow);
         let port = config.port;
-        let endpoint_state = match deps.endpoint.open(port) {
+        let mut endpoint_state = match deps.endpoint.open(port) {
             Ok(serve) => {
                 serve();
                 EndpointState::Listening { port }
@@ -480,8 +483,10 @@ impl Core {
         if !first_run
             && config.lan
             && matches!(endpoint_state, EndpointState::Listening { .. })
+            && let Err(failure) = lan.open(port)
+            && let Some(reason) = failure.loopback
         {
-            lan.open(port);
+            endpoint_state = EndpointState::Unavailable { port, reason };
         }
         let engines = Engines::new(
             &config.engines,
@@ -540,6 +545,7 @@ impl Core {
             config_path: deps.config_path,
             config_set_aside: deps.config_set_aside,
             save_failed: false,
+            saved_config,
             config,
             first_run,
             endpoint: deps.endpoint,
@@ -681,29 +687,49 @@ impl Core {
         }
     }
 
-    /// Opens or closes the LAN. The switch is written after the port is open.
+    /// Opens or closes the LAN. The switch is written after the port is open; if it cannot be
+    /// written, the LAN is closed again.
     fn set_lan(&mut self, on: bool) {
         if self.first_run {
             return;
         }
+        let port = self.config.port;
         if on {
-            if self.lan.is_on() {
-                if !self.config.lan {
-                    self.config.lan = true;
-                    self.save();
+            let opened = if self.lan.is_on() {
+                Ok(())
+            } else {
+                match self.lan.open(port) {
+                    Ok(()) => Ok(()),
+                    Err(failure) => {
+                        if let Some(reason) = failure.loopback {
+                            self.endpoint_state = EndpointState::Unavailable { port, reason };
+                        }
+                        Err(failure)
+                    }
                 }
-                return;
-            }
-            if self.lan.open(self.config.port) && !self.config.lan {
+            };
+            if opened.is_ok() && !self.config.lan {
                 self.config.lan = true;
                 self.save();
+                if self.save_failed {
+                    self.config.lan = false;
+                    self.close_lan();
+                }
             }
         } else {
-            self.lan.close();
+            self.close_lan();
             if self.config.lan {
                 self.config.lan = false;
                 self.save();
             }
+        }
+    }
+
+    /// Closes the LAN, and remembers that the endpoint is gone if 127.0.0.1 cannot be put back.
+    fn close_lan(&mut self) {
+        let port = self.config.port;
+        if let Err(reason) = self.lan.close() {
+            self.endpoint_state = EndpointState::Unavailable { port, reason };
         }
     }
 
@@ -798,8 +824,12 @@ impl Core {
         if let Some(serve) = listener {
             serve();
             self.endpoint_state = EndpointState::Listening { port: new.port };
-            if !self.first_run && self.config.lan {
-                self.lan.open(new.port);
+            if !self.first_run
+                && self.config.lan
+                && let Err(failure) = self.lan.open(new.port)
+                && let Some(reason) = failure.loopback
+            {
+                self.endpoint_state = EndpointState::Unavailable { port: new.port, reason };
             }
         }
         self.config.display_name = new.display_name.trim().into();
@@ -821,11 +851,18 @@ impl Core {
         if self.first_run {
             return;
         }
+        if self.saved_config.as_ref() == Some(&self.config) {
+            self.save_failed = false;
+            return;
+        }
         let saved = self
             .make_way()
             .and_then(|()| self.config.save_to(&self.config_path))
             .inspect_err(|e| eprintln!("core: cannot save {}: {e}", self.config_path.display()));
         self.save_failed = saved.is_err();
+        if saved.is_ok() {
+            self.saved_config = Some(self.config.clone());
+        }
     }
 
     /// Moves the unusable config file away if that failed at launch: it must not be written over.
