@@ -2,7 +2,6 @@
 //! in here, nothing of a prompt or an answer.
 
 use std::io::ErrorKind;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -135,21 +134,6 @@ impl OwnStatus {
 
     fn lock(&self) -> MutexGuard<'_, StatusAndLeaving> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// Whether requests may leave this machine for a member when it has the model and is busy. Not until
-/// it is said. The core writes it, the proxy reads it for each request; clones share it.
-#[derive(Clone, Default)]
-pub struct MayLeave(Arc<AtomicBool>);
-
-impl MayLeave {
-    pub fn set(&self, may_leave: bool) {
-        self.0.store(may_leave, Ordering::Relaxed);
-    }
-
-    pub fn get(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
     }
 }
 

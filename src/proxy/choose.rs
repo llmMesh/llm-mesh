@@ -51,7 +51,7 @@ pub struct Wish<'a> {
     /// Space around the name matters.
     pub is_untrimmed: bool,
     /// The request may leave this machine for a member that is free, if every engine here that has
-    /// the model is busy.
+    /// the model is busy. One that is too long for members may not.
     pub may_leave: bool,
 }
 

@@ -17,7 +17,7 @@ use crate::network::life::{
     Membership, NodeControl, NodeNews, NodeProblem, NodeSink, StartNode, node_control,
 };
 use crate::proxy::{
-    self, Endpoint, Gate, LanCell, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
+    self, Endpoint, Gate, LanCell, Limits, MembersCell, Opened, OwnStatus, PortProblem,
     ServingCell, Wiring,
 };
 use crate::update::restart::After;
@@ -80,7 +80,6 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
 
     let (serving, members) = (ServingCell::default(), MembersCell::default());
     let lan = LanCell::default();
-    let may_leave = MayLeave::default();
     // Nobody asks before the core has said what it is.
     let own = OwnStatus::new(PeerStatus {
         name: String::new(),
@@ -92,7 +91,6 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
     let wiring = Wiring {
         serving: serving.clone(),
         own: own.clone(),
-        may_leave: may_leave.clone(),
         members: members.clone(),
         events: inbox.request_sink(),
         news: inbox.news_sink(),
@@ -150,7 +148,6 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         lan,
         own,
         gate,
-        may_leave,
         members,
         networks_path,
         node,

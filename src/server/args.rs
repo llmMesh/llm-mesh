@@ -59,7 +59,6 @@ pub enum KeyFrom {
 pub enum Switch {
     Sharing,
     RouterPort,
-    Overflow,
     Updates,
 }
 
@@ -79,7 +78,7 @@ llm-mesh-server engine remove ADDRESS
 llm-mesh-server engine key ADDRESS [--key-file PATH]
 llm-mesh-server set name NAME
 llm-mesh-server set port NUMBER
-llm-mesh-server set sharing|router-port|overflow|updates on|off
+llm-mesh-server set sharing|router-port|updates on|off
 llm-mesh-server lan on|off|key|new-key
 llm-mesh-server service install|remove    Windows only
 llm-mesh-server version | help
@@ -353,11 +352,10 @@ fn set(rest: &[OsString]) -> Result<What, Wrong> {
             }
             Ok(What::Tell(Order::SetPort(port)))
         }
-        "sharing" | "router-port" | "overflow" | "updates" => {
+        "sharing" | "router-port" | "updates" => {
             let switch = match field {
                 "sharing" => Switch::Sharing,
                 "router-port" => Switch::RouterPort,
-                "overflow" => Switch::Overflow,
                 _ => Switch::Updates,
             };
             let value = text(one_value(rest)?)?;
@@ -518,10 +516,6 @@ mod tests {
             (
                 &["set", "router-port", "off"],
                 What::Tell(Order::SetSwitch(Switch::RouterPort, false)),
-            ),
-            (
-                &["set", "overflow", "on"],
-                What::Tell(Order::SetSwitch(Switch::Overflow, true)),
             ),
             (
                 &["set", "updates", "off"],

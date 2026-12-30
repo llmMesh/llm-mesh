@@ -793,55 +793,42 @@ fn tab_follows_the_form_from_top_to_bottom(cx: &mut TestAppContext) {
     press("tab ctrl-a", cx);
     cx.simulate_input("5000");
     assert_eq!(app.sent(), []);
-    press("tab space tab space tab enter", cx);
+    press("tab space tab enter", cx);
     let expected = Settings {
         display_name: "Bea".into(),
         port: 5000,
         port_mapping: false,
-        overflow: true,
         ..stopped().settings
     };
     assert_eq!(app.sent(), [Command::SaveSettings(expected)]);
 }
 
 #[gpui::test]
-fn the_switches_are_saved_with_the_form(cx: &mut TestAppContext) {
+fn the_router_switch_is_saved_with_the_form(cx: &mut TestAppContext) {
     let (app, cx) = settings_page(stopped(), cx);
-    for text in [
-        "Ask the router to open a port",
-        "reconnect",
-        "Let other machines help when this one is busy",
-        "Your requests can then go to a free machine in your networks that has the same model. \
-         Whoever runs it can read them.",
-    ] {
+    for text in ["Ask the router to open a port", "reconnect"] {
         assert!(shows(text, cx), "{text}");
     }
-    let order = [
-        "port", "port-mapping", "port-mapping-hint", "overflow", "overflow-hint", "save",
-    ];
+    let order = ["port", "port-mapping", "port-mapping-hint", "save"];
     let bounds = order.map(|id| cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}")));
     for pair in bounds.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");
     }
     let before = stopped().settings;
-    assert_eq!((before.port_mapping, before.overflow), (true, false));
-    for (switch, after) in [
-        ("port-mapping", Settings { port_mapping: false, ..before.clone() }),
-        ("overflow", Settings { overflow: true, ..before.clone() }),
-    ] {
-        assert_eq!(form(&app, cx), before, "it shows what is saved");
-        click(switch, cx);
-        assert_eq!(app.sent(), [], "{switch} does not wait for Save");
-        // Other news leaves it, and so does a look at another page.
-        app.publish(port_in_use(), cx);
-        press("ctrl-1 ctrl-4", cx);
-        assert_eq!(form(&app, cx), after);
-        app.publish(Snapshot { settings: after.clone(), ..stopped() }, cx);
-        assert_eq!(form(&app, cx), after);
-        // Settled again, it follows what is saved.
-        app.publish(Snapshot { settings: before.clone(), ..stopped() }, cx);
-        assert_eq!(form(&app, cx), before);
-    }
+    assert!(before.port_mapping);
+    let after = Settings { port_mapping: false, ..before.clone() };
+    assert_eq!(form(&app, cx), before, "it shows what is saved");
+    click("port-mapping", cx);
+    assert_eq!(app.sent(), [], "it waits for Save");
+    // Other news leaves it, and so does a look at another page.
+    app.publish(port_in_use(), cx);
+    press("ctrl-1 ctrl-4", cx);
+    assert_eq!(form(&app, cx), after);
+    app.publish(Snapshot { settings: after.clone(), ..stopped() }, cx);
+    assert_eq!(form(&app, cx), after);
+    // Settled again, it follows what is saved.
+    app.publish(Snapshot { settings: before.clone(), ..stopped() }, cx);
+    assert_eq!(form(&app, cx), before);
 }
 
 #[gpui::test]
@@ -896,7 +883,6 @@ fn only_new_settings_replace_what_is_being_typed(cx: &mut TestAppContext) {
         display_name: "Cleo".into(),
         port: 5000,
         port_mapping: false,
-        overflow: true,
         ..stopped().settings
     };
     app.publish(Snapshot { settings: saved.clone(), ..stopped() }, cx);
@@ -909,13 +895,13 @@ fn text_typed_while_a_save_is_under_way_is_kept(cx: &mut TestAppContext) {
     fill("display-name", " Bea ", cx);
     fill("port", "500", cx);
     let sent = form(&app, cx);
-    click("overflow", cx);
+    click("port-mapping", cx);
     click("port", cx);
     press("end", cx);
     cx.simulate_input("1"); // a field of that save, changed again
     let saved = Settings { display_name: "Bea".into(), ..sent };
     app.publish(Snapshot { settings: saved.clone(), ..stopped() }, cx);
-    let expected = Settings { port: 5001, overflow: true, ..saved.clone() };
+    let expected = Settings { port: 5001, port_mapping: false, ..saved.clone() };
     assert_eq!(form(&app, cx), expected);
 
     // Once that is saved too, the fields follow the saved settings again.
@@ -944,14 +930,12 @@ fn edits_survive_a_look_at_another_page(cx: &mut TestAppContext) {
 }
 
 /// Everything in the form, from the top.
-const FORM: [&str; 7] = [
-    "display-name", "port", "port-mapping", "port-mapping-hint", "overflow", "overflow-hint",
-    "save",
-];
+const FORM: [&str; 5] =
+    ["display-name", "port", "port-mapping", "port-mapping-hint", "save"];
 
 /// Everything in the form, from the top, where updates are offered too.
-const FORM_WITH_UPDATE: [&str; 12] = [
-    "display-name", "port", "port-mapping", "port-mapping-hint", "overflow", "overflow-hint",
+const FORM_WITH_UPDATE: [&str; 10] = [
+    "display-name", "port", "port-mapping", "port-mapping-hint",
     "look-for-updates", "look-for-updates-hint", "save", "update-known", "check-now",
     "settings-update",
 ];
@@ -992,16 +976,13 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
         assert!(bounds.bottom() > above, "{id}: {bounds:?}");
         above = bounds.bottom();
     }
-    for (text, switch) in
-        [("port-mapping-label", "port-mapping"), ("overflow-label", "overflow")]
-    {
-        let [text, switch] = [text, switch].map(|id| cx.debug_bounds(id).unwrap());
-        assert!(text.right() < switch.left(), "{text:?} runs into {switch:?}");
-    }
+    let [text, switch] =
+        ["port-mapping-label", "port-mapping"].map(|id| cx.debug_bounds(id).unwrap());
+    assert!(text.right() < switch.left(), "{text:?} runs into {switch:?}");
     click("port", cx);
-    press("tab tab tab", cx);
+    press("tab tab", cx);
     app.sent();
-    for id in ["overflow", "overflow-hint", "save"] {
+    for id in ["port-mapping", "port-mapping-hint", "save"] {
         let bounds = cx.debug_bounds(id).unwrap();
         assert!(inside(bounds, page), "{id}: {bounds:?} in {page:?}");
     }
@@ -1010,7 +991,7 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
 
     app.publish(with_an_update(rejected_port), cx);
     let mut above = page.top();
-    for id in &FORM_WITH_UPDATE[..10] {
+    for id in &FORM_WITH_UPDATE[..8] {
         let bounds = cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"));
         assert!(bounds.right() <= right, "{id}: {bounds:?} in {page:?}");
         assert!(bounds.bottom() > above, "{id}: {bounds:?}");
@@ -1023,7 +1004,6 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
     }
     for (text, switch) in [
         ("port-mapping-label", "port-mapping"),
-        ("overflow-label", "overflow"),
         ("look-for-updates-label", "look-for-updates"),
     ] {
         let [text, switch] = [text, switch].map(|id| cx.debug_bounds(id).unwrap());
@@ -1031,9 +1011,9 @@ fn nothing_of_the_form_is_cut_in_the_smallest_window(cx: &mut TestAppContext) {
     }
     press("ctrl-1 ctrl-4", cx);
     click("port", cx);
-    press("tab tab tab tab", cx);
+    press("tab tab tab", cx);
     assert_eq!(focused(cx), "Save");
-    for id in ["overflow", "overflow-hint", "look-for-updates", "look-for-updates-hint", "save"] {
+    for id in ["look-for-updates", "look-for-updates-hint", "save"] {
         let bounds = cx.debug_bounds(id).unwrap();
         assert!(inside(bounds, page), "{id}: {bounds:?} in {page:?}");
     }

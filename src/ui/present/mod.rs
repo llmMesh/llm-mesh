@@ -258,7 +258,6 @@ pub struct SettingsText {
     pub name: String,
     pub port: String,
     pub port_mapping: bool,
-    pub overflow: bool,
     /// In the form only where updates are offered; kept as it is saved otherwise.
     pub look_for_updates: bool,
 }
@@ -269,7 +268,6 @@ impl SettingsText {
             name: settings.display_name.clone(),
             port: settings.port.to_string(),
             port_mapping: settings.port_mapping,
-            overflow: settings.overflow,
             look_for_updates: settings.look_for_updates,
         }
     }
@@ -280,7 +278,6 @@ impl SettingsText {
             display_name: self.name.clone(),
             port: parse_port(&self.port),
             port_mapping: self.port_mapping,
-            overflow: self.overflow,
             look_for_updates: self.look_for_updates,
         }
     }
@@ -289,10 +286,6 @@ impl SettingsText {
 /// What the switch for `port_mapping` does.
 pub const PORT_MAPPING_HINT: &str =
     "Helps others reach this machine directly; your networks reconnect when you save a change.";
-
-/// What the switch for `overflow` does, and who can read what leaves.
-pub const OVERFLOW_HINT: &str = "Your requests can then go to a free machine in your networks \
-     that has the same model. Whoever runs it can read them.";
 
 /// The port typed, or 0, which the core rejects with its message about ports.
 fn parse_port(text: &str) -> u16 {
@@ -443,14 +436,12 @@ mod tests {
             name: "Bea".into(),
             port: " 5000 ".into(),
             port_mapping: false,
-            overflow: true,
             look_for_updates: true,
         };
         let expected = Settings {
             display_name: "Bea".into(),
             port: 5000,
             port_mapping: false,
-            overflow: true,
             look_for_updates: true,
         };
         assert_eq!(text.to_settings(), expected);
@@ -459,7 +450,7 @@ mod tests {
     #[test]
     fn settings_text_shows_saved_settings_unchanged() {
         for is_on in [false, true] {
-            let settings = Settings { port_mapping: is_on, overflow: !is_on, ..saved() };
+            let settings = Settings { port_mapping: is_on, look_for_updates: !is_on, ..saved() };
             assert_eq!(SettingsText::of(&settings).to_settings(), settings);
         }
     }

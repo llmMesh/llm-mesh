@@ -426,11 +426,6 @@ fn handle_change(
                 settings.port_mapping = on;
                 save_settings(core, settings)
             }
-            Switch::Overflow => {
-                let mut settings = core.latest().settings.clone();
-                settings.overflow = on;
-                save_settings(core, settings)
-            }
             Switch::Updates => {
                 let mut settings = core.latest().settings.clone();
                 settings.look_for_updates = on;

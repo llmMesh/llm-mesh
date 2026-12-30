@@ -19,7 +19,7 @@ use crate::engines::{
 };
 use crate::network::life::{Membership, NodeControl};
 use crate::proxy::{
-    self, Asker, Endpoint, EventKind, Gate, LanCell, LanOpenFailure, MayLeave, MembersCell,
+    self, Asker, Endpoint, EventKind, Gate, LanCell, LanOpenFailure, MembersCell,
     Opened, Outcome, OwnStatus, ServedEngine, Server, ServingCell, Sink,
 };
 
@@ -282,7 +282,6 @@ fn harness_in_at(
         port: 4010,
         sharing: true,
         port_mapping: true,
-        overflow: false,
         look_for_updates: true,
         failed_update: None,
         engines: Vec::new(),
@@ -308,7 +307,6 @@ fn harness_in_at(
         }),
         gate: Gate::default(),
         lan: LanCell::default(),
-        may_leave: MayLeave::default(),
         members: MembersCell::default(),
         networks_path: networks_path(&temp),
         node: Arc::new(FakeNode::default()),
@@ -390,50 +388,6 @@ fn no_snapshot_is_published_twice() {
     let seen: Vec<_> = std::iter::from_fn(|| updates.try_recv().ok()).collect();
     assert!(seen.iter().any(|s| s.settings.port == 5000), "the first save is missing");
     assert!(seen.windows(2).all(|two| two[0] != two[1]), "published an unchanged snapshot");
-}
-
-/// The proxy reads it before the first snapshot is there, and after each save.
-#[test]
-fn the_proxy_is_told_whether_requests_may_leave() {
-    for at_launch in [false, true] {
-        let mut cell = None;
-        let (h, temp) = harness(|deps, _| {
-            deps.config.as_mut().unwrap().overflow = at_launch;
-            cell = Some(deps.may_leave.clone());
-        });
-        let cell = cell.unwrap();
-        assert_eq!((cell.get(), h.latest().settings.overflow), (at_launch, at_launch));
-        for overflow in [!at_launch, at_launch] {
-            let settings = Settings { overflow, ..h.latest().settings.clone() };
-            h.send(Command::SaveSettings(settings));
-            round_trip(&h);
-            assert_eq!((cell.get(), h.latest().settings.overflow), (overflow, overflow));
-            assert_eq!(saved_config(&temp).overflow, overflow);
-        }
-        // One that is rejected changes nothing.
-        let settings =
-            Settings { overflow: !at_launch, port: 1, ..h.latest().settings.clone() };
-        h.send(Command::SaveSettings(settings));
-        wait(&h, "the rejected save", |s| s.settings_error.is_some());
-        assert_eq!((cell.get(), saved_config(&temp).overflow), (at_launch, at_launch));
-        // What is saved for another reason keeps it.
-        h.send(Command::SetSharing(false));
-        round_trip(&h);
-        let saved = saved_config(&temp);
-        assert_eq!((saved.sharing, saved.overflow), (false, at_launch));
-    }
-}
-
-#[test]
-fn a_member_s_help_is_not_asked_for_in_first_run() {
-    let mut cell = None;
-    let (h, temp) = harness(|deps, _| {
-        deps.config = None;
-        cell = Some(deps.may_leave.clone());
-    });
-    h.send(Command::CompleteFirstRun { display_name: "Ada".into() });
-    round_trip(&h);
-    assert!(!cell.unwrap().get() && !saved_config(&temp).overflow);
 }
 
 #[test]

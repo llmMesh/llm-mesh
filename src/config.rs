@@ -22,9 +22,6 @@ pub struct Config {
     /// Whether to ask the router to open a port.
     #[serde(default = "on")]
     pub port_mapping: bool,
-    /// Whether members may answer for this machine when it is busy.
-    #[serde(default)]
-    pub overflow: bool,
     /// Whether to ask GitHub for a newer release once a day.
     #[serde(default = "on")]
     pub look_for_updates: bool,
@@ -128,7 +125,6 @@ impl Config {
             port: DEFAULT_PORT,
             sharing: true,
             port_mapping: true,
-            overflow: false,
             look_for_updates: true,
             failed_update: None,
             engines: Vec::new(),
@@ -189,7 +185,6 @@ mod tests {
             port: 5000,
             sharing: false,
             port_mapping: true,
-            overflow: true,
             look_for_updates: false,
             failed_update: Some("0.3.0".into()),
             engines: vec![SavedEngine { address: "nas:8080".into(), name: "vLLM".into() }],
@@ -220,7 +215,6 @@ mod tests {
             port: 5000,
             sharing: true,
             port_mapping: true,
-            overflow: false,
             look_for_updates: true,
             failed_update: None,
             engines: Vec::new(),
@@ -262,17 +256,22 @@ mod tests {
         assert_eq!((c.sharing, c.port_mapping), (false, false));
     }
 
+    /// Up to 0.3.0 a switch said whether members may answer for this machine when it is busy.
     #[test]
-    fn a_config_from_before_the_overflow_switch_has_it_off() {
-        let m5 = r#"{ "display_name": "Ada", "port": 5000, "model_dir": null, "engine_bin": null,
-            "last_model": null, "sharing": true, "port_mapping": true }"#;
-        let with = m5.replace("\"port_mapping\"", "\"overflow\": true, \"port_mapping\"");
-        for (json, overflow) in [(m5, false), (&with, true)] {
-            let loaded = load(json);
+    fn a_config_with_the_overflow_switch_loads_and_loses_it_with_the_next_write() {
+        for overflow in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let p = dir.path().join("config.json");
+            let json = format!(
+                r#"{{ "display_name": "Ada", "port": 5000, "overflow": {overflow} }}"#
+            );
+            std::fs::write(&p, json).unwrap();
+            let loaded = Config::load_from(&p);
             let Loaded::Config(c) = loaded else { panic!("{loaded:?}") };
-            assert_eq!(c.overflow, overflow);
+            assert_eq!((&*c.display_name, c.port), ("Ada", 5000));
+            c.save_to(&p).unwrap();
+            assert!(!std::fs::read_to_string(&p).unwrap().contains("overflow"));
         }
-        assert!(!Config::defaults().overflow);
     }
 
     #[test]

@@ -5,7 +5,7 @@ description: How a machine is picked for each request.
 
 An engine answers one request at a time, so it matters both who has the model and who is busy.
 
-1. **Your own computer** answers if one of its engines has the model.
+1. **Your own computer** answers if one of its engines has the model. If all of those are busy, a machine that is free and has the same model answers instead; if there is none, the request waits at home.
 2. **The machine that knows the conversation** comes next. Reading a long conversation takes time, and the engine still has it in memory. In one test with a long text, the next answer began after 0.24 s on the same machine and after 6.6 s on another.
 3. **The least busy machine** gets everything else.
 

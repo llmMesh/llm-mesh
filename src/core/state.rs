@@ -20,8 +20,6 @@ pub struct Settings {
     pub port: u16,
     /// Whether to ask the router to open a port.
     pub port_mapping: bool,
-    /// Whether members may answer for this machine when it is busy.
-    pub overflow: bool,
     /// Whether to ask GitHub for a newer release once a day.
     pub look_for_updates: bool,
 }
@@ -486,7 +484,6 @@ impl Snapshot {
                 display_name: "Ada".into(),
                 port: 4010,
                 port_mapping: true,
-                overflow: false,
                 look_for_updates: true,
             },
             settings_error: None,

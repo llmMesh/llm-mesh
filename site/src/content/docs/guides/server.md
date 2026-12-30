@@ -26,7 +26,7 @@ llm-mesh-server engine remove ADDRESS
 llm-mesh-server engine key ADDRESS [--key-file PATH]
 llm-mesh-server set name NAME
 llm-mesh-server set port NUMBER
-llm-mesh-server set sharing|router-port|overflow|updates on|off
+llm-mesh-server set sharing|router-port|updates on|off
 llm-mesh-server lan on|off|key|new-key
 llm-mesh-server service install|remove    Windows only
 llm-mesh-server version | help

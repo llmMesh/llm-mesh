@@ -28,7 +28,7 @@ use crate::config::{Config, free_name};
 use crate::engines::{EngineControl, EngineId, News};
 use crate::network::life::{NodeControl, NodeNews, NodeSink};
 use crate::proxy::{
-    self, Endpoint, Gate, LanCell, MayLeave, MembersCell, NewsSink, Opened, OwnStatus, PeerNews,
+    self, Endpoint, Gate, LanCell, MembersCell, NewsSink, Opened, OwnStatus, PeerNews,
     ServingCell, Sink, Standing,
 };
 use lan::Lan;
@@ -72,8 +72,6 @@ pub struct CoreDeps {
     pub own: OwnStatus,
     /// Where the endpoint reads whether requests may come in.
     pub gate: Gate,
-    /// Where the endpoint reads whether requests may leave this machine when it is busy.
-    pub may_leave: MayLeave,
     /// Where the endpoint reads who can be asked.
     pub members: MembersCell,
     /// The file with the networks. Read at once, and written when they change.
@@ -455,7 +453,6 @@ struct Core {
     lan: Lan,
     own: OwnStatus,
     gate: Gate,
-    may_leave: MayLeave,
     clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
     settings_error: Option<SettingsError>,
     /// How many saves were rejected since the launch.
@@ -470,7 +467,6 @@ impl Core {
         let saved_config = deps.config.clone();
         let first_run = deps.config.is_none();
         let mut config = deps.config.unwrap_or(deps.defaults);
-        deps.may_leave.set(config.overflow);
         let port = config.port;
         let mut endpoint_state = match deps.endpoint.open(port) {
             Ok(serve) => {
@@ -558,7 +554,6 @@ impl Core {
             lan,
             own: deps.own,
             gate,
-            may_leave: deps.may_leave,
             clock: deps.clock,
             settings_error: None,
             rejected_saves: 0,
@@ -836,9 +831,7 @@ impl Core {
         self.config.port = new.port;
         self.engines.set_own_port(new.port);
         self.config.port_mapping = new.port_mapping;
-        self.config.overflow = new.overflow;
         self.config.look_for_updates = new.look_for_updates;
-        self.may_leave.set(new.overflow);
         self.update.set_look_for_updates(new.look_for_updates);
         self.save();
         self.networks.set_own_name(&self.config.display_name);
@@ -976,7 +969,6 @@ fn settings_of(config: &Config) -> Settings {
         display_name: config.display_name.clone(),
         port: config.port,
         port_mapping: config.port_mapping,
-        overflow: config.overflow,
         look_for_updates: config.look_for_updates,
     }
 }
