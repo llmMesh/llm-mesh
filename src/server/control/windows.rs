@@ -661,7 +661,7 @@ mod tests {
 
         let temp = tempdir().unwrap();
         let other = "S-1-5-21-1-2-3-1001";
-        let me = rights::current_user_sid().unwrap();
+        let me = rights::as_read_back(&rights::current_user_sid().unwrap());
         let _listening = listen(temp.path(), Some(other), ok_answer()).unwrap();
         let path = pipe_path(&read_control(temp.path()).unwrap());
         let rt = runtime();
@@ -720,12 +720,15 @@ mod tests {
         let path = pipe_path(&read_control(temp.path()).unwrap());
         let rt = runtime();
         let client = rt.block_on(async { open_pipe(&path).await });
-        let me = rights::current_user_sid().unwrap();
         let handle = client.as_raw_handle() as HANDLE;
-        assert!(owner_is_allowed(handle, &[me]));
+        assert!(owner_is_allowed(handle, &allowed_owners().unwrap()));
+        // What an administrator's console makes belongs to all administrators, else to the account.
+        let me = owner_is_allowed(handle, &[rights::current_user_sid().unwrap()]);
+        let administrators = owner_is_allowed(handle, &[ADMINISTRATORS_SID.to_owned()]);
+        assert!(me != administrators);
         assert!(!owner_is_allowed(
             handle,
-            &[SYSTEM_SID.to_owned(), ADMINISTRATORS_SID.to_owned()]
+            &[SYSTEM_SID.to_owned(), "S-1-5-21-1-2-3-1001".to_owned()]
         ));
     }
 

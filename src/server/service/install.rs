@@ -1670,7 +1670,7 @@ mod tests {
         let expected: HashSet<String> = [
             "S-1-5-18",
             "S-1-5-32-544",
-            service_sid.as_str(),
+            rights::as_read_back(&service_sid).as_str(),
             user_sid,
         ]
         .into_iter()

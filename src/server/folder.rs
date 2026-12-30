@@ -246,7 +246,9 @@ mod tests {
             option
         );
         assert_eq!(of_with(None, Some(variable.clone().into()), &program), variable);
-        let beside = program.parent().unwrap().join("config");
+        // The folder for temporary files may be named in short, as in `C:\Users\SOMEON~1`.
+        let folder = without_verbatim(fs::canonicalize(program.parent().unwrap()).unwrap());
+        let beside = folder.join("config");
         assert_eq!(of_with(None, Some(OsString::new()), &program), beside);
         assert_eq!(of_with(None, None, &program), beside);
         let walked = program.parent().unwrap().join("..").join("bin").join("llm-mesh-server");
@@ -459,6 +461,7 @@ mod tests {
         use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
 
         let sid = super::super::rights::current_user_sid().unwrap();
+        let sid = super::super::rights::as_read_back(&sid);
         let sddl = |dir: &Path| -> String {
             use std::os::windows::ffi::OsStrExt;
             let wide: Vec<u16> =

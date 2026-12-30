@@ -162,9 +162,49 @@ fn account_error(error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("cannot read this account: {error}"))
 }
 
+/// `sid` as Windows writes it when it reads rights back: some accounts get two letters, such as `LA` for the
+/// computer's own Administrator.
+#[cfg(test)]
+pub fn as_read_back(sid: &str) -> String {
+    use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    let made = Descriptor::from_sddl(&format!("D:(A;;FA;;;{sid})")).unwrap();
+    let mut text: windows_sys::core::PWSTR = ptr::null_mut();
+    // SAFETY: the descriptor is valid; the text is freed below.
+    let done = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            made.raw(),
+            1,
+            DACL_SECURITY_INFORMATION,
+            &mut text,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(done, 0);
+    let mut length = 0usize;
+    // SAFETY: the system returned a NUL-terminated string in `text`.
+    let sddl = unsafe {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text as HLOCAL);
+        sddl
+    };
+    let account = sddl.strip_prefix("D:(A;;FA;;;").and_then(|rest| rest.strip_suffix(')'));
+    account.unwrap_or_else(|| panic!("{sddl}")).to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_accounts_are_read_back_as_two_letters() {
+        assert_eq!(as_read_back("S-1-5-18"), "SY");
+        assert_eq!(as_read_back("S-1-5-21-1-2-3-1001"), "S-1-5-21-1-2-3-1001");
+    }
 
     #[test]
     fn an_accounts_sid_is_read_by_its_name() {
