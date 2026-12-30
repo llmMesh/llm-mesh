@@ -401,8 +401,8 @@ pub(super) fn spawn_logger(
             }
             if last_node != Some(snapshot.network.node) {
                 super::log(format_args!(
-                    "server: network {}",
-                    texts::node_word(snapshot.network.node, snapshot.network.sharing)
+                    "{}",
+                    texts::node_line(snapshot.network.node, snapshot.network.sharing)
                 ));
                 last_node = Some(snapshot.network.node);
             }

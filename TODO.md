@@ -65,7 +65,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
         Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
   - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
-        2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18
+        2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18.
+        Again on 2026-12-30, whole suite in parts; alone 8 of 8. The cause was not looked for
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.
@@ -286,6 +287,7 @@ Tests that can fail by chance on a loaded PC
 - `an_answer_arrives_after_its_stream_was_dropped_over_tcp`; one wait of 4 s in `src/network/life/tests.rs`.
 - `members_are_told_when_the_last_network_is_left_but_not_when_the_app_ends` (`src/network/life/tests.rs`, "one has left, the
   other is away"), seen on 2026-12-29 before and after the updates; the cause was not looked for.
+  Again on 2026-12-30 with the whole suite in parts; alone 9 of 9.
 - `a_member_that_asks_before_it_is_verified`, once, not again in 40 runs: probably a better connection takes the place of the
   one that carries the streams, which nobody holds yet.
 - `it_says_truly_how_busy_it_is` (`mesh-probe`): its stream of statuses ended early once, not again in 43 runs.

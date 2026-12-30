@@ -12,6 +12,7 @@ use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 
+pub use release::Program;
 use release::Release;
 use replace::Place;
 
@@ -49,8 +50,8 @@ pub trait UpdateControl: Send + Sync {
 
 /// Starts the update thread. A `.new` left from before is removed.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub fn start(place: Place, news: UpdateSink) -> io::Result<impl UpdateControl> {
-    work::start(place, news)
+pub fn start(place: Place, news: UpdateSink, program: Program) -> io::Result<impl UpdateControl> {
+    work::start(place, news, program)
 }
 
 /// Writes a line to standard error, ignoring errors: stderr may be absent or a pipe nobody reads.

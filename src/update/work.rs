@@ -12,7 +12,7 @@ use super::Version;
 use super::fetch::{self, Where};
 use super::log;
 use super::package;
-use super::release::Release;
+use super::release::{Program, Release};
 use super::replace::Place;
 use super::restart;
 pub use super::{CouldNotAsk, FetchId, UpdateControl, UpdateNews, UpdateSink};
@@ -26,16 +26,22 @@ const SELF_CHECK: Duration = Duration::from_secs(20);
 
 /// Starts the update thread. A `.new` left from before is removed by it.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub fn start(place: Place, news: UpdateSink) -> io::Result<impl UpdateControl> {
-    start_in(place, news, fetch::where_to_ask())
+pub fn start(place: Place, news: UpdateSink, program: Program) -> io::Result<impl UpdateControl> {
+    start_in(place, news, program, fetch::where_to_ask())
 }
 
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-fn start_in(place: Place, news: UpdateSink, where_to: Where) -> io::Result<Control> {
+fn start_in(
+    place: Place,
+    news: UpdateSink,
+    program: Program,
+    where_to: Where,
+) -> io::Result<Control> {
     let shared = Arc::new(Shared {
         place,
         news,
         where_to,
+        program,
         state: Mutex::new(State { current: None, next_token: 0, checking: false }),
     });
     let (sender, receiver) = mpsc::channel();
@@ -70,11 +76,14 @@ impl UpdateControl for Control {
             }
             state.checking = true;
         }
+        let program = self.shared.program;
         let checking = self.shared.clone();
         let spawned = thread::Builder::new()
             .name("update-check".into())
             .spawn(move || {
-                run_check(checking, |where_to| fetch::check(where_to, Version::running()));
+                run_check(checking, |where_to| {
+                    fetch::check(where_to, Version::running(), program)
+                });
             });
         if let Err(error) = spawned {
             log(format_args!("update: cannot start the check: {error}"));
@@ -120,6 +129,7 @@ struct Shared {
     place: Place,
     news: UpdateSink,
     where_to: Where,
+    program: Program,
     state: Mutex<State>,
 }
 
@@ -222,13 +232,20 @@ fn fetch_worker(shared: &Arc<Shared>, token: u64, fetch: FetchId, release: Relea
     let downloading = shared.clone();
     let where_to = shared.where_to.clone();
     let wanted = release.clone();
+    let program = shared.program;
     let spawned = thread::Builder::new()
         .name("update-download".into())
         .spawn(move || {
             let go_on = || downloading.is_current(token);
             let mut progress = |percent| downloading.progress(token, fetch, percent);
-            let result =
-                fetch::download(&where_to, &wanted, fetch::DOWNLOAD_SILENCE, &go_on, &mut progress);
+            let result = fetch::download(
+                &where_to,
+                &wanted,
+                program,
+                fetch::DOWNLOAD_SILENCE,
+                &go_on,
+                &mut progress,
+            );
             let _ = sender.send(result);
         });
     if let Err(error) = spawned {
@@ -262,7 +279,7 @@ fn fetch_worker(shared: &Arc<Shared>, token: u64, fetch: FetchId, release: Relea
         return;
     }
 
-    let package = match package::open(&bytes, &release) {
+    let package = match package::open(&bytes, &release, shared.program) {
         Ok(package) => package,
         Err(_) => {
             shared.place.drop_new();
@@ -309,6 +326,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use std::fs;
     use std::io::{Cursor, Write};
+    use std::sync::PoisonError;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::sync::{Arc, Condvar, Mutex};
@@ -323,6 +341,7 @@ mod tests {
     use super::super::fetch::server::{self, StandIn};
     use super::*;
     use super::lock;
+    use crate::whole_machines::CHILDREN;
 
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -358,8 +377,16 @@ mod tests {
 
     fn control_in(dir: &TempDir, stand_in: &StandIn) -> (Control, mpsc::Receiver<UpdateNews>, Place) {
         let place = Place::of(dir.path().join("llm_mesh.exe"));
+        fs::write(&place.program, b"the running program").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            fs::set_permissions(&place.program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let (news, heard) = news_of();
-        let control = start_in(place.clone(), news, stand_in.where_at()).unwrap();
+        let control =
+            start_in(place.clone(), news, Program::Window, stand_in.where_at()).unwrap();
         (control, heard, place)
     }
 
@@ -393,7 +420,7 @@ mod tests {
         let place = Place::of(dir.path().join("llm_mesh.exe"));
         fs::write(&place.new, b"left behind").unwrap();
         let (news, _heard) = news_of();
-        let control = start(place.clone(), news).unwrap();
+        let control = start(place.clone(), news, Program::Window).unwrap();
         wait_for("the leftover .new to be removed", || !place.new.exists());
         drop(control);
     }
@@ -404,7 +431,7 @@ mod tests {
         let stand_in = StandIn::start(|_, _, _| {});
         let place = Place::of(dir.path().join("absent").join("llm_mesh.exe"));
         let (news, heard) = news_of();
-        let control = start_in(place, news, stand_in.where_at()).unwrap();
+        let control = start_in(place, news, Program::Window, stand_in.where_at()).unwrap();
         control.fetch(1, release_of(100));
         let got = heard.recv_timeout(PATIENCE).unwrap();
         assert_eq!(
@@ -522,6 +549,7 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_a_program_fails_the_self_check_and_leaves_no_new() {
+        let _alone = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
         let zip = zip_with(b"this is not a program");
         let release = release_for(&zip, version(0, 0, 1));
         let body = zip.clone();

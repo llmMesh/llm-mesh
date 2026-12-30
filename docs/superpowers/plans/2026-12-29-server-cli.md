@@ -287,16 +287,16 @@ pub fn open(archive: &[u8], release: &Release, program: Program) -> Result<Packa
 impl Place { pub fn go_back(&self) -> io::Result<()>; pub fn clean(&self); }   // .old over the running program; .old, .failed, .new away
 ```
 
-- [ ] Names as in the spec. `.new`, `.old`, `.failed` go before `.exe` on Windows and to the end of the name elsewhere.
-- [ ] The archive by the target system: zip or `.tar.gz`. In the latter only a plain file at exactly the spec's path, read up
+- [x] Names as in the spec. `.new`, `.old`, `.failed` go before `.exe` on Windows and to the end of the name elsewhere.
+- [x] The archive by the target system: zip or `.tar.gz`. In the latter only a plain file at exactly the spec's path, read up
       to 200 MB, the whole unpacked stream at most 400 MB; links, `..` and absolute names are not followed or used.
-- [ ] `write_new` gives the file the running program's mode before anything runs it.
-- [ ] `go_back`: `.failed` by a hard link to the running program and a rename of `.old` over it; else two renames, with the first
+- [x] `write_new` gives the file the running program's mode before anything runs it.
+- [x] `go_back`: `.failed` by a hard link to the running program and a rename of `.old` over it; else two renames, with the first
       undone if the second fails.
-- [ ] Tests: those of today for both programs; a tar with a link of that name, `../`, a second folder, too large; mode 0755
+- [x] Tests: those of today for both programs; a tar with a link of that name, `../`, a second folder, too large; mode 0755
       kept and `--self-check` run on Linux; `go_back` while the program runs, on both systems (Windows with the sleeping stand-in
       that `replace.rs` has), and stopped after each step: a whole program under its name, or `.old` or `.failed` beside it.
-- [ ] Commit "Updates: for the server too, and from a Linux archive".
+- [x] Commit "Updates: for the server too, and from a Linux archive".
 
 ### Task 8: the update at the start
 

@@ -211,6 +211,18 @@ fn status_reads_as_the_example() {
 }
 
 #[test]
+fn the_log_line_for_a_node_that_is_off_does_not_repeat_network() {
+    assert_eq!(
+        super::texts::node_line(NodeState::Off, false),
+        "server: not in a network"
+    );
+    assert_eq!(
+        super::texts::node_line(NodeState::Online, true),
+        "server: network online, answering for its networks"
+    );
+}
+
+#[test]
 fn accented_names_are_counted_as_characters() {
     let id = InviteCode::generate().network_id();
     let mut snapshot = Snapshot::for_tests();

@@ -48,10 +48,10 @@ pub fn run() {
     };
     let restart = RestartCell::default();
     let has_started = HasStarted::default();
-    let start_update: Option<StartUpdate> = if update::release::IS_OFFERED {
+    let start_update: Option<StartUpdate> = if update::Program::Window.is_offered() {
         let start: StartUpdate = Box::new(|sink: update::UpdateSink| {
             let place = update::replace::Place::of(std::env::current_exe()?);
-            update::start(place, sink)
+            update::start(place, sink, update::Program::Window)
                 .map(|control| Arc::new(control) as Arc<dyn update::UpdateControl>)
         });
         Some(start)

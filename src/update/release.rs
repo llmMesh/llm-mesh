@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use super::Version;
 
-/// The largest zip that GitHub may announce, 100 MB.
+/// The largest archive that GitHub may announce, 100 MB.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_SIZE: u64 = 100 * 1024 * 1024;
 
@@ -16,19 +16,43 @@ pub struct Release {
     pub sha256: [u8; 32],
 }
 
-/// Whether updates are offered on this system.
-#[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub const IS_OFFERED: bool = cfg!(all(target_os = "windows", target_arch = "x86_64"));
+/// Which of the two programs an update is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // the server uses Program::Server from task 8 on
+pub enum Program {
+    Window,
+    Server,
+}
 
-/// The name of the zip that holds the Windows program of `version`.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub fn asset_name(version: Version) -> String {
-    format!("llm-mesh-v{version}-windows-x64.zip")
+impl Program {
+    /// Whether updates are offered for this program on this system.
+    pub fn is_offered(self) -> bool {
+        match self {
+            Program::Window => cfg!(all(target_os = "windows", target_arch = "x86_64")),
+            Program::Server => cfg!(all(
+                target_arch = "x86_64",
+                any(target_os = "windows", target_os = "linux")
+            )),
+        }
+    }
+}
+
+/// The name of the archive that holds `program` of `version` for this system.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub fn asset_name(program: Program, version: Version) -> String {
+    match program {
+        Program::Window => format!("llm-mesh-v{version}-windows-x64.zip"),
+        Program::Server if cfg!(target_os = "windows") => {
+            format!("llm-mesh-server-v{version}-windows-x64.zip")
+        }
+        Program::Server => format!("llm-mesh-server-v{version}-linux-x64.tar.gz"),
+    }
 }
 
 /// The release in GitHub's answer that is newer than `running`, if one counts.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-pub fn newer(json: &[u8], running: Version) -> Option<Release> {
+pub fn newer(json: &[u8], running: Version, program: Program) -> Option<Release> {
     #[derive(Deserialize)]
     struct Answer {
         tag_name: String,
@@ -52,7 +76,7 @@ pub fn newer(json: &[u8], running: Version) -> Option<Release> {
     if version <= running {
         return None;
     }
-    let wanted = asset_name(version);
+    let wanted = asset_name(program, version);
     let asset = answer.assets.into_iter().find(|asset| asset.name == wanted)?;
     if asset.size == 0 || asset.size > MAX_SIZE {
         return None;
@@ -113,16 +137,20 @@ mod tests {
 
     #[test]
     fn a_newer_release_is_read_with_its_size_and_digest() {
-        let release = newer(REAL, version(0, 0, 9)).expect("a newer release");
-        assert_eq!(release.version, version(0, 1, 0));
-        assert_eq!(release.size, 15_245_937);
-        assert_eq!(release.sha256, DIGEST_BYTES);
+        for program in [Program::Window, Program::Server] {
+            let release = newer(&with_asset(program), version(0, 0, 9), program)
+                .expect("a newer release");
+            assert_eq!(release.version, version(0, 1, 0), "{program:?}");
+            assert_eq!(release.size, 15_245_937, "{program:?}");
+            assert_eq!(release.sha256, DIGEST_BYTES, "{program:?}");
+        }
     }
 
     #[test]
     fn the_running_or_an_older_release_is_not_offered() {
-        assert_eq!(newer(REAL, version(0, 1, 0)), None);
-        assert_eq!(newer(REAL, version(0, 2, 0)), None);
+        let json = with_asset(Program::Window);
+        assert_eq!(newer(&json, version(0, 1, 0), Program::Window), None);
+        assert_eq!(newer(&json, version(0, 2, 0), Program::Window), None);
     }
 
     #[test]
@@ -130,22 +158,35 @@ mod tests {
         for field in ["draft", "prerelease"] {
             let mut value = real();
             value[field] = Value::Bool(true);
-            assert_eq!(newer(&bytes(&value), version(0, 0, 9)), None, "{field}");
+            assert_eq!(
+                newer(&bytes(&value), version(0, 0, 9), Program::Window),
+                None,
+                "{field}"
+            );
         }
     }
 
     #[test]
     fn no_asset_of_the_expected_name_means_no_release() {
-        let mut value = real();
-        value["assets"][0]["name"] = json!("llm-mesh-v0.1.0-linux-x64.zip");
-        assert_eq!(newer(&bytes(&value), version(0, 0, 9)), None);
+        for program in [Program::Window, Program::Server] {
+            let mut value = real();
+            value["assets"][0]["name"] = json!(format!(
+                "llm-mesh-v0.1.0-{}-x64.zip",
+                if program == Program::Window { "linux" } else { "other" }
+            ));
+            assert_eq!(newer(&bytes(&value), version(0, 0, 9), program), None, "{program:?}");
+        }
     }
 
     #[test]
     fn a_digest_that_is_missing_or_not_sha256_of_64_digits_means_no_release() {
         let mut missing = real();
         let _ = missing["assets"][0].as_object_mut().unwrap().remove("digest");
-        assert_eq!(newer(&bytes(&missing), version(0, 0, 9)), None, "missing");
+        assert_eq!(
+            newer(&bytes(&missing), version(0, 0, 9), Program::Window),
+            None,
+            "missing"
+        );
 
         for digest in [
             format!("sha512:{DIGEST}"),
@@ -154,7 +195,11 @@ mod tests {
         ] {
             let mut value = real();
             value["assets"][0]["digest"] = json!(digest);
-            assert_eq!(newer(&bytes(&value), version(0, 0, 9)), None, "{digest}");
+            assert_eq!(
+                newer(&bytes(&value), version(0, 0, 9), Program::Window),
+                None,
+                "{digest}"
+            );
         }
     }
 
@@ -162,29 +207,70 @@ mod tests {
     fn a_size_of_zero_or_more_than_100_mb_means_no_release() {
         let mut zero = real();
         zero["assets"][0]["size"] = json!(0);
-        assert_eq!(newer(&bytes(&zero), version(0, 0, 9)), None, "zero");
+        assert_eq!(newer(&bytes(&zero), version(0, 0, 9), Program::Window), None, "zero");
 
         let mut too_big = real();
         too_big["assets"][0]["size"] = json!(100 * 1024 * 1024 + 1);
-        assert_eq!(newer(&bytes(&too_big), version(0, 0, 9)), None, "too big");
+        assert_eq!(
+            newer(&bytes(&too_big), version(0, 0, 9), Program::Window),
+            None,
+            "too big"
+        );
 
         let mut largest = real();
         largest["assets"][0]["size"] = json!(100 * 1024 * 1024);
         assert_eq!(
-            newer(&bytes(&largest), version(0, 0, 9)).map(|release| release.size),
+            newer(&bytes(&largest), version(0, 0, 9), Program::Window).map(|release| release.size),
             Some(100 * 1024 * 1024)
         );
     }
 
     #[test]
     fn an_answer_that_is_not_a_release_means_no_release() {
-        assert_eq!(newer(b"[]", version(0, 0, 9)), None);
-        assert_eq!(newer(b"<html><body>Sign in</body></html>", version(0, 0, 9)), None);
-        assert_eq!(newer(b"", version(0, 0, 9)), None);
+        assert_eq!(newer(b"[]", version(0, 0, 9), Program::Window), None);
+        assert_eq!(
+            newer(b"<html><body>Sign in</body></html>", version(0, 0, 9), Program::Window),
+            None
+        );
+        assert_eq!(newer(b"", version(0, 0, 9), Program::Window), None);
     }
 
     #[test]
     fn the_asset_name_holds_the_version_and_the_system() {
-        assert_eq!(asset_name(version(0, 3, 0)), "llm-mesh-v0.3.0-windows-x64.zip");
+        assert_eq!(
+            asset_name(Program::Window, version(0, 3, 0)),
+            "llm-mesh-v0.3.0-windows-x64.zip"
+        );
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            asset_name(Program::Server, version(0, 3, 0)),
+            "llm-mesh-server-v0.3.0-windows-x64.zip"
+        );
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            asset_name(Program::Server, version(0, 3, 0)),
+            "llm-mesh-server-v0.3.0-linux-x64.tar.gz"
+        );
+    }
+
+    #[test]
+    fn updates_are_offered_where_the_programs_run() {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        {
+            assert!(Program::Window.is_offered());
+            assert!(Program::Server.is_offered());
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            assert!(!Program::Window.is_offered());
+            assert!(Program::Server.is_offered());
+        }
+    }
+
+    /// The real answer with an asset named for `program`.
+    fn with_asset(program: Program) -> Vec<u8> {
+        let mut value = real();
+        value["assets"][0]["name"] = json!(asset_name(program, version(0, 1, 0)));
+        bytes(&value)
     }
 }

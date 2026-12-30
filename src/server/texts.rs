@@ -74,6 +74,14 @@ pub fn engines(snapshot: &Snapshot) -> String {
     }
 }
 
+/// The line that the log writes when the node changes.
+pub fn node_line(node: NodeState, sharing: bool) -> String {
+    match node {
+        NodeState::Off => "server: not in a network".to_owned(),
+        _ => format!("server: network {}", node_word(node, sharing)),
+    }
+}
+
 /// What is said of the node, in the status and in the log.
 pub fn node_word(node: NodeState, sharing: bool) -> &'static str {
     match node {
