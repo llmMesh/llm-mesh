@@ -330,10 +330,24 @@ impl PortProblem {
 /// place of the one before; drop it to close it unused.
 pub type Opened = Box<dyn FnOnce() + Send>;
 
+/// Why the wide listener could not be opened, and whether 127.0.0.1 is still listening.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LanOpenFailure {
+    pub lan: PortProblem,
+    /// `Some` when the narrow listener could not be put back.
+    pub loopback: Option<PortProblem>,
+}
+
 /// The core's view of the endpoint. The app's is the proxy; tests use a fake.
 pub trait Endpoint: Send + Sync {
     /// Opens 127.0.0.1:`port`. Returns at once.
     fn open(&self, port: u16) -> Result<Opened, PortProblem>;
+    /// Opens 0.0.0.0:`port` as well. Returns once it listens, or once all is as before.
+    #[allow(dead_code)] // the core opens the LAN once it has the switch and a key
+    fn open_lan(&self, port: u16) -> Result<(), LanOpenFailure>;
+    /// Closes 0.0.0.0, if it is open. An error says that 127.0.0.1 could not be put back.
+    #[allow(dead_code)] // the core closes the LAN once it has the switch and a key
+    fn close_lan(&self) -> Result<(), PortProblem>;
     /// Stops serving and drops what is in flight. Returns when the proxy has ended.
     fn stop(&self);
 }

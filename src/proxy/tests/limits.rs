@@ -22,6 +22,7 @@ fn the_app_s_limits_are_those_of_the_design() {
         members_waiting,
         one_member_waiting,
         connections,
+        lan_connections,
         members_streams,
         one_member_streams,
         headers,
@@ -36,6 +37,7 @@ fn the_app_s_limits_are_those_of_the_design() {
         member_answer,
     } = Limits::APP;
     assert_eq!((body, bodies, connections), (64 * 1024 * 1024, 256 * 1024 * 1024, 64));
+    assert_eq!(lan_connections, 48);
     assert_eq!((member_body, members_bodies), (16 * 1024 * 1024, 128 * 1024 * 1024));
     assert_eq!((members_streams, one_member_streams), (64, 8));
     assert_eq!((waiting, members_waiting, one_member_waiting), (32, 16, 4));

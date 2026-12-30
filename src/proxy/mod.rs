@@ -12,6 +12,7 @@ mod elsewhere;
 mod errors;
 mod gate;
 mod generate;
+mod lan;
 mod members;
 mod origin;
 mod outgoing;
@@ -27,12 +28,15 @@ pub(crate) mod tests;
 
 pub use choose::{can_be_asked_for, compared, offered};
 pub use contract::{
-    Asker, Endpoint, Event, EventKind, Figures, MayLeave, Member, MembersCell, NewsSink,
-    NotReached, Opened, Outcome, OwnStatus, PeerNews, PeerStream, Peers, PeersLink, PortProblem,
-    RequestId, ServedEngine, Server, ServingCell, Sink,
+    Asker, Endpoint, Event, EventKind, Figures, LanOpenFailure, MayLeave, Member, MembersCell,
+    NewsSink, NotReached, Opened, Outcome, OwnStatus, PeerNews, PeerStream, Peers, PeersLink,
+    PortProblem, RequestId, ServedEngine, Server, ServingCell, Sink,
 };
 pub use gate::Gate;
 pub use generate::shortened;
+pub use lan::LanCell;
+#[allow(unused_imports)] // the core's LAN commands will use it
+pub use lan::LanKey;
 pub use queue::Standing;
 pub use socket::Io;
 pub use server::{Limits, Proxy, Wiring, start};

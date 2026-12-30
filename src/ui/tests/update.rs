@@ -24,7 +24,7 @@ fn update_snapshot(
     can_update: bool,
 ) -> Snapshot {
     Snapshot {
-        update: Some(UpdateView { running: RUNNING, known, line, can_update }),
+        update: Some(UpdateView { running: RUNNING, known, line, can_update, not_offered: None }),
         ..stopped()
     }
 }

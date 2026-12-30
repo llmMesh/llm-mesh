@@ -1,17 +1,28 @@
-"""Writes the licenses of everything that is built into the program: python tools/licenses.py <file> [target]"""
+"""Writes the licenses of everything that is built into the program:
+python tools/licenses.py [--no-default-features] <file> [target]
+--no-default-features writes the list for the server, which has no window."""
 import json
 import pathlib
 import subprocess
 import sys
 
-TARGET = sys.argv[2] if len(sys.argv) > 2 else "x86_64-pc-windows-msvc"
+arguments = sys.argv[1:]
+no_default_features = "--no-default-features" in arguments
+arguments = [argument for argument in arguments if argument != "--no-default-features"]
+if not 1 <= len(arguments) <= 2:
+    sys.exit("usage: tools/licenses.py [--no-default-features] <file> [target]")
+DEST = arguments[0]
+TARGET = arguments[1] if len(arguments) > 1 else "x86_64-pc-windows-msvc"
 NAMES = ("license", "licence", "copying", "notice", "copyright", "unlicense")
 # freetype-sys builds its own FreeType; its license text is under freetype2/.
 EXTRA = {"freetype-sys": ("freetype2/docs/FTL.TXT", "FreeType (FTL), inside freetype-sys {version}. This software is based in part on the work of the FreeType Team")}
 
+command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET]
+if no_default_features:
+    command.append("--no-default-features")
 meta = json.loads(
     subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", TARGET],
+        command,
         check=True,
         stdout=subprocess.PIPE,
     ).stdout
@@ -53,5 +64,5 @@ parts = ["LLM Mesh\n\n" + own]
 parts += [", ".join(dict.fromkeys(titles)) + "\n\n" + text for text, titles in texts.items()]
 if without:
     parts.append("These name their license but bring no text of it:\n\n" + "\n".join(without))
-pathlib.Path(sys.argv[1]).write_text(line.join(parts) + "\n", encoding="utf-8")
+pathlib.Path(DEST).write_text(line.join(parts) + "\n", encoding="utf-8")
 print(f"{len(used)} packages, {len(texts)} texts, {len(without)} without a text")

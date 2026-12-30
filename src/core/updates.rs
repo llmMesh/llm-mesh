@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::state::{HasStarted, KnownRelease, RestartCell, UpdateLine, UpdateView};
+use super::state::{HasStarted, KnownRelease, NotOffered, RestartCell, UpdateLine, UpdateView};
 use crate::proxy::{Gate, OwnStatus};
 use crate::update::release::Release;
 use crate::update::restart::{After, Restart};
@@ -168,11 +168,19 @@ impl Updates {
                         | UpdateLine::Restarting
                 )
             );
+        let not_offered = match self.known {
+            KnownRelease::Available(version) if self.failed_update == Some(version) => {
+                Some(NotOffered::FailedHere)
+            }
+            KnownRelease::Available(_) if !self.look_for_updates => Some(NotOffered::UpdatesOff),
+            _ => None,
+        };
         Some(UpdateView {
             running: self.running,
             known: self.known,
             line: self.line,
             can_update,
+            not_offered,
         })
     }
 
@@ -456,6 +464,21 @@ impl Updates {
         if is_remembered && self.failed_update != Some(version) {
             self.failed_update = Some(version);
             self.dirty = true;
+        }
+    }
+
+    /// Cancels what is downloading or waiting to be installed, without opening the gate: the
+    /// program is finishing up and does not let requests in again.
+    pub fn finish_up(&mut self) {
+        match self.line {
+            Some(UpdateLine::Downloading { version, .. })
+            | Some(UpdateLine::Waiting { version }) => {
+                let version = self.available.as_ref().map_or(version, |release| release.version);
+                self.stop_fetch();
+                self.waiting_awake = Duration::ZERO;
+                self.line = Some(UpdateLine::Found { version });
+            }
+            _ => {}
         }
     }
 

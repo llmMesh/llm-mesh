@@ -245,7 +245,8 @@ mod tests {
             (KnownRelease::CouldNotAsk, "Version 99.0.0. GitHub couldn't be reached.", true),
         ] {
             for can_update in [false, true] {
-                let update = UpdateView { running, known, line: None, can_update };
+                let update =
+                    UpdateView { running, known, line: None, can_update, not_offered: None };
                 let got = settings(&update);
                 assert_eq!(got.text, text, "{known:?}");
                 assert_eq!(got.can_check, can_check, "{known:?}");
@@ -272,6 +273,7 @@ mod tests {
                     known: KnownRelease::Available(version(1)),
                     line,
                     can_update,
+                    not_offered: None,
                 };
                 assert_eq!(settings(&update).can_update, can_update, "{line:?}");
             }

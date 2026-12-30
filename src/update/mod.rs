@@ -5,6 +5,8 @@ pub mod package;
 pub mod release;
 pub mod replace;
 pub mod restart;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod work;
 
 use std::fmt;
@@ -12,6 +14,7 @@ use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 
+pub use release::Program;
 use release::Release;
 use replace::Place;
 
@@ -47,8 +50,8 @@ pub trait UpdateControl: Send + Sync {
 }
 
 /// Starts the update thread. A `.new` left from before is removed.
-pub fn start(place: Place, news: UpdateSink) -> io::Result<impl UpdateControl> {
-    work::start(place, news)
+pub fn start(place: Place, news: UpdateSink, program: Program) -> io::Result<impl UpdateControl> {
+    work::start(place, news, program)
 }
 
 /// Writes a line to standard error, ignoring errors: stderr may be absent or a pipe nobody reads.
@@ -79,6 +82,20 @@ pub struct Version {
     pub major: u32,
     pub minor: u32,
     pub patch: u32,
+}
+
+impl serde::Serialize for Version {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Version {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = <String as serde::Deserialize>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|()| <D::Error as serde::de::Error>::custom("a version has three numbers"))
+    }
 }
 
 impl Version {

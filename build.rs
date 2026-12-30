@@ -5,6 +5,7 @@ use std::env;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=package/app.rc");
+    println!("cargo:rerun-if-changed=package/server.rc");
     println!("cargo:rerun-if-changed=package/app.ico");
     // Of the target: the build itself may run elsewhere.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -29,5 +30,10 @@ fn main() {
         format!("VERSION_NUMBERS={},0", numbers.join(",")),
         format!("VERSION_TEXT=\"{}\"", of_package("CARGO_PKG_VERSION")),
     ];
-    embed_resource::compile("package/app.rc", version).manifest_required().unwrap();
+    embed_resource::compile_for("package/app.rc", ["llm_mesh"], &version)
+        .manifest_required()
+        .unwrap();
+    embed_resource::compile_for("package/server.rc", ["llm-mesh-server"], &version)
+        .manifest_required()
+        .unwrap();
 }

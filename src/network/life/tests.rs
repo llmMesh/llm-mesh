@@ -1163,6 +1163,7 @@ impl Machine {
                 to_heard.send(news).ok();
             }),
             gate: Default::default(),
+            lan: Default::default(),
         };
         let proxy = proxy::start(wiring, Limits::APP).unwrap();
         let (to_news, news) = mpsc::channel();

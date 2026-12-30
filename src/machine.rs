@@ -17,12 +17,15 @@ use crate::network::life::{
     Membership, NodeControl, NodeNews, NodeProblem, NodeSink, StartNode, node_control,
 };
 use crate::proxy::{
-    self, Endpoint, Gate, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
+    self, Endpoint, Gate, LanCell, Limits, MayLeave, MembersCell, Opened, OwnStatus, PortProblem,
     ServingCell, Wiring,
 };
 use crate::update::restart::After;
 use crate::update::{UpdateControl, UpdateSink};
 
+/// The ports that engines have by default: Ollama, LM Studio, llama.cpp and PolyStrata, KoboldCpp,
+/// vLLM, Jan, GPT4All, text-generation-webui.
+pub const USUAL_PORTS: [u16; 8] = [11434, 1234, 8080, 5001, 8000, 1337, 4891, 5000];
 const CORE_TICK: Duration = Duration::from_millis(200);
 /// A second more than the node may take to end, so that it is not cut off at the very end of that.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);
@@ -48,6 +51,8 @@ pub struct Outside {
     pub restart: RestartCell,
     /// Set once the new program has said that it has started.
     pub has_started: HasStarted,
+    /// Where the endpoint reads whether requests may be let in and when nobody is owed an answer.
+    pub gate: Gate,
     /// The local time of day. Must not block.
     pub clock: Arc<dyn Fn() -> TimeOfDay + Send + Sync>,
 }
@@ -63,6 +68,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         after,
         restart,
         has_started,
+        gate,
         clock,
     } = outside;
     let config_path = config_dir.join("config.json");
@@ -73,8 +79,8 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
     };
 
     let (serving, members) = (ServingCell::default(), MembersCell::default());
+    let lan = LanCell::default();
     let may_leave = MayLeave::default();
-    let gate = Gate::default();
     // Nobody asks before the core has said what it is.
     let own = OwnStatus::new(PeerStatus {
         name: String::new(),
@@ -91,6 +97,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         events: inbox.request_sink(),
         news: inbox.news_sink(),
         gate: gate.clone(),
+        lan: lan.clone(),
     };
     let at_work = AtWork::default();
     let has_work = at_work.clone();
@@ -116,6 +123,7 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
     let news = inbox.node_sink();
     let networks_path = config_dir.join("networks.json");
     let keys_path = config_dir.join("engine-keys.json");
+    let lan_key_path = config_dir.join("lan-key.json");
     let (endpoint, node): (Arc<dyn Endpoint>, Arc<dyn NodeControl>) =
         match proxy::start(wiring, Limits::APP) {
             Ok(proxy) => {
@@ -138,6 +146,8 @@ pub fn start(outside: Outside, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<A
         at_work,
         keys_path,
         serving,
+        lan_key_path,
+        lan,
         own,
         gate,
         may_leave,
@@ -162,6 +172,14 @@ struct NoEndpoint;
 impl Endpoint for NoEndpoint {
     fn open(&self, _port: u16) -> Result<Opened, PortProblem> {
         Err(PortProblem::Other)
+    }
+
+    fn open_lan(&self, _port: u16) -> Result<(), crate::proxy::LanOpenFailure> {
+        Err(crate::proxy::LanOpenFailure { lan: PortProblem::Other, loopback: None })
+    }
+
+    fn close_lan(&self) -> Result<(), PortProblem> {
+        Ok(())
     }
 
     fn stop(&self) {}

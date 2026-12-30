@@ -11,7 +11,7 @@ pub use super::CouldNotAsk;
 use super::UpdateProblem;
 use super::Version;
 use super::log;
-use super::release::{self, Release, asset_name};
+use super::release::{self, Program, Release, asset_name};
 
 /// The user agent that GitHub asks for, and nothing else that tells of this machine.
 const USER_AGENT: &str = "llm-mesh";
@@ -60,11 +60,11 @@ impl Where {
         format!("{}/repos/llmMesh/llm-mesh/releases/latest", self.api.trim_end_matches('/'))
     }
 
-    fn download_url(&self, version: Version) -> String {
+    fn download_url(&self, program: Program, version: Version) -> String {
         format!(
             "{}/llmMesh/llm-mesh/releases/download/v{version}/{}",
             self.web.trim_end_matches('/'),
-            asset_name(version)
+            asset_name(program, version)
         )
     }
 }
@@ -117,7 +117,11 @@ fn download_agent(where_to: &Where, silent: Duration) -> Agent {
 }
 
 /// Asks GitHub for the latest release and says whether it is newer than `running`.
-pub(crate) fn check(where_to: &Where, running: Version) -> Result<Option<Release>, CouldNotAsk> {
+pub(crate) fn check(
+    where_to: &Where,
+    running: Version,
+    program: Program,
+) -> Result<Option<Release>, CouldNotAsk> {
     let mut answer = match check_agent(where_to).get(where_to.check_url()).call() {
         Ok(answer) => answer,
         Err(error) => {
@@ -146,15 +150,16 @@ pub(crate) fn check(where_to: &Where, running: Version) -> Result<Option<Release
         log(format_args!("update: the answer is not JSON"));
         return Err(CouldNotAsk);
     }
-    Ok(release::newer(&body, running))
+    Ok(release::newer(&body, running, program))
 }
 
-/// Reads the zip of `release` into memory, and tells `progress` each percent that is higher
+/// Reads the archive of `release` into memory, and tells `progress` each percent that is higher
 /// than the one before. `silent` is how long without a byte is too long. `go_on` is looked at
 /// between reads; when it says no, the download stops and drops the connection.
 pub(crate) fn download(
     where_to: &Where,
     release: &Release,
+    program: Program,
     silent: Duration,
     go_on: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u8),
@@ -162,7 +167,7 @@ pub(crate) fn download(
     if !go_on() {
         return Err(UpdateProblem::NoConnection);
     }
-    let url = where_to.download_url(release.version);
+    let url = where_to.download_url(program, release.version);
     let response = match download_agent(where_to, silent).get(&url).call() {
         Ok(response) => response,
         Err(error) => {
@@ -384,7 +389,7 @@ mod tests {
     #[test]
     fn the_check_asks_githubs_path_with_the_user_agent_and_nothing_else() {
         let stand_in = StandIn::start(|_, stream, _| server::respond(stream, 200, "", REAL));
-        let got = check(&stand_in.where_at(), version(0, 0, 9));
+        let got = check(&stand_in.where_at(), version(0, 0, 9), Program::Window);
         assert_eq!(got.map(|release| release.map(|release| release.version)), Ok(Some(version(0, 1, 0))));
         let requests = stand_in.got();
         assert_eq!(requests.len(), 1);
@@ -406,7 +411,9 @@ mod tests {
     #[test]
     fn a_newer_release_in_the_answer_is_given() {
         let stand_in = StandIn::start(|_, stream, _| server::respond(stream, 200, "", REAL));
-        let release = check(&stand_in.where_at(), version(0, 0, 9)).unwrap().unwrap();
+        let release = check(&stand_in.where_at(), version(0, 0, 9), Program::Window)
+            .unwrap()
+            .unwrap();
         assert_eq!(release.version, version(0, 1, 0));
         assert_eq!(release.size, 15_245_937);
         assert_eq!(release.sha256[0], 0x42);
@@ -416,15 +423,18 @@ mod tests {
     #[test]
     fn a_release_that_is_not_newer_is_none() {
         let stand_in = StandIn::start(|_, stream, _| server::respond(stream, 200, "", REAL));
-        assert_eq!(check(&stand_in.where_at(), version(0, 1, 0)), Ok(None));
-        assert_eq!(check(&stand_in.where_at(), version(0, 2, 0)), Ok(None));
+        assert_eq!(check(&stand_in.where_at(), version(0, 1, 0), Program::Window), Ok(None));
+        assert_eq!(check(&stand_in.where_at(), version(0, 2, 0), Program::Window), Ok(None));
     }
 
     #[test]
     fn an_answer_that_is_not_json_is_could_not_ask() {
         let page = b"<!doctype html><html><body>Sign in</body></html>";
         let stand_in = StandIn::start(move |_, stream, _| server::respond(stream, 200, "", page));
-        assert_eq!(check(&stand_in.where_at(), version(0, 0, 9)), Err(CouldNotAsk));
+        assert_eq!(
+            check(&stand_in.where_at(), version(0, 0, 9), Program::Window),
+            Err(CouldNotAsk)
+        );
     }
 
     #[test]
@@ -434,7 +444,7 @@ mod tests {
                 server::respond(stream, status, "", br#"{"message":"no"}"#);
             });
             assert_eq!(
-                check(&stand_in.where_at(), version(0, 0, 9)),
+                check(&stand_in.where_at(), version(0, 0, 9), Program::Window),
                 Err(CouldNotAsk),
                 "status {status}"
             );
@@ -448,7 +458,10 @@ mod tests {
         let mut body = REAL.to_vec();
         body.resize(CHECK_LIMIT as usize + 1, b' ');
         let stand_in = StandIn::start(move |_, stream, _| server::respond(stream, 200, "", &body));
-        assert_eq!(check(&stand_in.where_at(), version(0, 0, 9)), Err(CouldNotAsk));
+        assert_eq!(
+            check(&stand_in.where_at(), version(0, 0, 9), Program::Window),
+            Err(CouldNotAsk)
+        );
     }
 
     #[test]
@@ -457,7 +470,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let where_to = Where::from_built(Some(&format!("http://127.0.0.1:{port}")));
-        assert_eq!(check(&where_to, version(0, 0, 9)), Err(CouldNotAsk));
+        assert_eq!(check(&where_to, version(0, 0, 9), Program::Window), Err(CouldNotAsk));
     }
 
     #[test]
@@ -513,11 +526,12 @@ mod tests {
         let stand_in = StandIn::start(|_, stream, _| server::respond(stream, 200, "", REAL));
         let mut where_to = stand_in.where_at();
         where_to.only_https = true;
-        assert_eq!(check(&where_to, version(0, 0, 9)), Err(CouldNotAsk));
+        assert_eq!(check(&where_to, version(0, 0, 9), Program::Window), Err(CouldNotAsk));
         let go_on = || true;
         let got = download(
             &where_to,
             &release_of(10),
+            Program::Window,
             Duration::from_secs(2),
             &go_on,
             &mut |_: u8| {},
@@ -551,6 +565,7 @@ mod tests {
         let got = download(
             &stand_in.where_at(),
             &release_of(body.len() as u64),
+            Program::Window,
             Duration::from_secs(5),
             &go_on,
             &mut |percent| percents.push(percent),
@@ -566,6 +581,48 @@ mod tests {
             "/llmMesh/llm-mesh/releases/download/v0.0.1/llm-mesh-v0.0.1-windows-x64.zip"
         );
         assert_eq!(requests[0].header("user-agent"), Some("llm-mesh"));
+    }
+
+    #[test]
+    fn the_download_address_names_each_programs_archive() {
+        let body = [b'x'; 4];
+        let sent = body;
+        let stand_in =
+            StandIn::start(move |_, stream, _| server::respond(stream, 200, "", &sent));
+        let go_on = || true;
+        download(
+            &stand_in.where_at(),
+            &release_of(body.len() as u64),
+            Program::Server,
+            Duration::from_secs(5),
+            &go_on,
+            &mut |_: u8| {},
+        )
+        .unwrap();
+        let expected = if cfg!(target_os = "windows") {
+            "llm-mesh-server-v0.0.1-windows-x64.zip"
+        } else {
+            "llm-mesh-server-v0.0.1-linux-x64.tar.gz"
+        };
+        assert_eq!(
+            stand_in.got()[0].path,
+            format!("/llmMesh/llm-mesh/releases/download/v0.0.1/{expected}")
+        );
+    }
+
+    #[test]
+    fn a_newer_server_release_in_the_answer_is_given() {
+        let mut value: serde_json::Value = serde_json::from_slice(REAL).unwrap();
+        value["assets"][0]["name"] = serde_json::json!(asset_name(
+            Program::Server,
+            version(0, 1, 0)
+        ));
+        let body = serde_json::to_vec(&value).unwrap();
+        let stand_in = StandIn::start(move |_, stream, _| server::respond(stream, 200, "", &body));
+        let release = check(&stand_in.where_at(), version(0, 0, 9), Program::Server)
+            .unwrap()
+            .unwrap();
+        assert_eq!(release.version, version(0, 1, 0));
     }
 
     #[test]
@@ -585,6 +642,7 @@ mod tests {
             let got = download(
                 &stand_in.where_at(),
                 &release_of(100),
+                Program::Window,
                 Duration::from_secs(2),
                 &go_on,
                 &mut |_: u8| {},
@@ -608,6 +666,7 @@ mod tests {
         let got = download(
             &stand_in.where_at(),
             &release_of(100),
+            Program::Window,
             Duration::from_secs(2),
             &go_on,
             &mut |_: u8| {},
@@ -632,6 +691,7 @@ mod tests {
             let got = download(
                 &stand_in.where_at(),
                 &release_of(1000),
+                Program::Window,
                 Duration::from_secs(5),
                 &go_on,
                 &mut |_: u8| {},
@@ -656,6 +716,7 @@ mod tests {
         let got = download(
             &stand_in.where_at(),
             &release_of(1000),
+            Program::Window,
             limit,
             &go_on,
             &mut |_: u8| {},

@@ -78,7 +78,7 @@ impl Table {
         let (here, there) = duplex(ROOM);
         let router = TowerToHyperService::new(router(self.calm.app.clone()));
         let socket = Socket::new(there, LIMITS.write_stall, LIMITS.drain);
-        tokio::spawn(serve_connection(socket, LIMITS, move |request| router.call(request)));
+        tokio::spawn(serve_connection(socket, LIMITS, move |request| router.call(request), None));
         Caller(here)
     }
 

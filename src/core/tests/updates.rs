@@ -9,7 +9,9 @@ use mesh_net::wire::PeerStatus;
 use tempfile::TempDir;
 
 use super::*;
-use crate::core::state::{HasStarted, KnownRelease, RestartCell, UpdateLine, UpdateView};
+use crate::core::state::{
+    HasStarted, KnownRelease, NotOffered, RestartCell, UpdateLine, UpdateView,
+};
 use crate::core::updates::{Times, UpdateSetup, Updates};
 use crate::network::life::NodeControl;
 use crate::proxy::{Gate, OwnStatus};
@@ -909,6 +911,31 @@ fn cancel_while_downloading_goes_back_to_found() {
 }
 
 #[test]
+fn finishing_up_cancels_a_waiting_update_and_does_not_open_the_gate_again() {
+    let rig = update_rig(|_, _| {});
+    let version = v("99.0.0");
+    let fetch = rig.downloading(version);
+    let pass = rig.gate.enter().expect("the gate is open");
+    (rig.news)(UpdateNews::Ready { fetch });
+    wait(&rig.h, "waiting", |s| {
+        s.update.as_ref().and_then(|update| update.line) == Some(UpdateLine::Waiting { version })
+    });
+    assert!(rig.own.is_leaving());
+    rig.h.send(Command::FinishUp);
+    let now = rig.settle();
+    assert_eq!(rig.update.cancels(), 1);
+    assert_eq!(now.update.as_ref().and_then(|update| update.line), Some(UpdateLine::Found { version }));
+    assert!(rig.own.is_leaving());
+    assert!(rig.gate.enter().is_none());
+    drop(pass);
+    assert!(rig.gate.enter().is_none(), "finishing up opened the gate");
+    (rig.news)(UpdateNews::Ready { fetch });
+    let now = rig.settle();
+    assert_eq!(now.update.as_ref().and_then(|update| update.line), Some(UpdateLine::Found { version }));
+    assert!(rig.gate.enter().is_none());
+}
+
+#[test]
 fn cancel_while_waiting_opens_the_gate_and_goes_back_to_found() {
     let rig = update_rig(|_, _| {});
     let version = v("99.0.0");
@@ -1131,6 +1158,34 @@ fn failed_update_keeps_that_version_out_of_the_line_and_is_cleared_when_it_runs(
     });
     old.settle();
     assert_eq!(saved_config(&old.temp).failed_update, None);
+}
+
+#[test]
+fn a_failed_version_is_known_but_not_offered_again() {
+    let version = v("99.0.0");
+    let rig = update_rig(|deps, _| {
+        deps.config.as_mut().unwrap().failed_update = Some("99.0.0".into());
+    });
+    let view = rig.result(Ok(Some(release(version))));
+    assert_eq!(view.known, KnownRelease::Available(version));
+    assert_eq!(view.line, None);
+    assert_eq!(view.not_offered, Some(NotOffered::FailedHere));
+}
+
+#[test]
+fn switching_updates_off_after_found_says_so_in_the_view() {
+    let rig = update_rig(|_, _| {});
+    let version = v("99.0.0");
+    let view = rig.found(version);
+    assert_eq!(view.line, Some(UpdateLine::Found { version }));
+    assert_eq!(view.not_offered, None);
+    let view = rig.saving(false);
+    assert_eq!(view.known, KnownRelease::Available(version));
+    assert_eq!(view.line, None);
+    assert_eq!(view.not_offered, Some(NotOffered::UpdatesOff));
+    let view = rig.saving(true);
+    assert_eq!(view.line, Some(UpdateLine::Found { version }));
+    assert_eq!(view.not_offered, None);
 }
 
 #[test]

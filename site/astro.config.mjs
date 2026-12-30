@@ -28,6 +28,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             'guides/engines',
+            'guides/server',
             'guides/clients',
             'guides/activity',
             'guides/settings',

@@ -19,11 +19,12 @@ use crate::engines::{
 };
 use crate::network::life::{Membership, NodeControl};
 use crate::proxy::{
-    self, Asker, Endpoint, EventKind, Gate, MayLeave, MembersCell, Opened, Outcome, OwnStatus,
-    ServedEngine, Server, ServingCell, Sink,
+    self, Asker, Endpoint, EventKind, Gate, LanCell, LanOpenFailure, MayLeave, MembersCell,
+    Opened, Outcome, OwnStatus, ServedEngine, Server, ServingCell, Sink,
 };
 
 mod engines;
+mod lan;
 mod network;
 mod updates;
 
@@ -35,6 +36,9 @@ enum Did {
     Serve(u16),
     /// Closed the listener on this port without ever serving on it.
     CloseUnused(u16),
+    /// Tried to open the wide listener on this port.
+    OpenLan(u16),
+    CloseLan,
     Stop,
 }
 
@@ -43,7 +47,13 @@ enum Did {
 struct FakeEndpoint {
     /// The ports that cannot be opened.
     blocked: Mutex<HashMap<u16, PortProblem>>,
+    /// The ports whose LAN listener cannot be opened.
+    lan_blocked: Mutex<HashMap<u16, PortProblem>>,
+    /// Why putting 127.0.0.1 back fails, if it does.
+    loopback_blocked: Mutex<Option<PortProblem>>,
     did: Arc<Mutex<Vec<Did>>>,
+    /// Called when the wide listener is tried, before the result is known.
+    opening_lan: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl FakeEndpoint {
@@ -61,6 +71,26 @@ impl FakeEndpoint {
         self.blocked.lock().unwrap().remove(&port);
     }
 
+    fn block_lan(&self, port: u16, problem: PortProblem) {
+        self.lan_blocked.lock().unwrap().insert(port, problem);
+    }
+
+    fn free_lan(&self, port: u16) {
+        self.lan_blocked.lock().unwrap().remove(&port);
+    }
+
+    fn block_loopback(&self, problem: PortProblem) {
+        *self.loopback_blocked.lock().unwrap() = Some(problem);
+    }
+
+    fn free_loopback(&self) {
+        *self.loopback_blocked.lock().unwrap() = None;
+    }
+
+    fn when_opening_lan(&self, observer: impl Fn() + Send + Sync + 'static) {
+        *self.opening_lan.lock().unwrap() = Some(Box::new(observer));
+    }
+
     fn did(&self) -> Vec<Did> {
         self.did.lock().unwrap().clone()
     }
@@ -74,6 +104,28 @@ impl Endpoint for FakeEndpoint {
         }
         let listener = FakeListener { port, did: self.did.clone(), served: false };
         Ok(Box::new(move || listener.serve()))
+    }
+
+    fn open_lan(&self, port: u16) -> Result<(), LanOpenFailure> {
+        self.did.lock().unwrap().push(Did::OpenLan(port));
+        if let Some(observer) = self.opening_lan.lock().unwrap().as_ref() {
+            observer();
+        }
+        match self.lan_blocked.lock().unwrap().get(&port) {
+            Some(problem) => Err(LanOpenFailure {
+                lan: *problem,
+                loopback: *self.loopback_blocked.lock().unwrap(),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    fn close_lan(&self) -> Result<(), PortProblem> {
+        self.did.lock().unwrap().push(Did::CloseLan);
+        match *self.loopback_blocked.lock().unwrap() {
+            Some(problem) => Err(problem),
+            None => Ok(()),
+        }
     }
 
     fn stop(&self) {
@@ -216,7 +268,15 @@ fn harness_in(
     inbox: Inbox,
     setup: impl FnOnce(&mut CoreDeps, &Path),
 ) -> (CoreHandle, tempfile::TempDir, Updates) {
-    let temp = tempfile::tempdir().unwrap();
+    harness_in_at(tempfile::tempdir().unwrap(), inbox, setup)
+}
+
+/// `harness_in` with a folder that the caller can start another core in.
+fn harness_in_at(
+    temp: tempfile::TempDir,
+    inbox: Inbox,
+    setup: impl FnOnce(&mut CoreDeps, &Path),
+) -> (CoreHandle, tempfile::TempDir, Updates) {
     let config = Config {
         display_name: "Tester".into(),
         port: 4010,
@@ -226,6 +286,7 @@ fn harness_in(
         look_for_updates: true,
         failed_update: None,
         engines: Vec::new(),
+        lan: false,
     };
     let mut deps = CoreDeps {
         config_path: config_path(&temp),
@@ -236,6 +297,7 @@ fn harness_in(
         engines: Arc::new(FakeFollower::default()),
         at_work: AtWork::default(),
         keys_path: temp.path().join("engine-keys.json"),
+        lan_key_path: temp.path().join("lan-key.json"),
         serving: ServingCell::default(),
         own: OwnStatus::new(PeerStatus {
             name: String::new(),
@@ -245,6 +307,7 @@ fn harness_in(
             waiting: 0,
         }),
         gate: Gate::default(),
+        lan: LanCell::default(),
         may_leave: MayLeave::default(),
         members: MembersCell::default(),
         networks_path: networks_path(&temp),
@@ -440,6 +503,20 @@ fn leave_unusable(deps: &mut CoreDeps, _: &Path) {
     std::fs::write(&deps.config_path, "{ not json").unwrap();
     deps.config = None;
     deps.config_set_aside = Some(deps.config_path.clone());
+}
+
+#[test]
+fn saving_the_same_settings_again_writes_no_config() {
+    let (h, temp) = harness(|_, _| {});
+    round_trip(&h);
+    let path = config_path(&temp);
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    std::fs::create_dir(&path).unwrap();
+    h.send(Command::SaveSettings(h.latest().settings.clone()));
+    round_trip(&h);
+    assert!(h.latest().notices.is_empty(), "the unchanged config was written again");
 }
 
 #[test]

@@ -147,6 +147,7 @@ pub fn refusal(error: &JoinError) -> Refusal {
             );
             Refusal { form: Some(reason), ..Default::default() }
         }
+        JoinError::InUse => Refusal { form: Some(IN_USE.into()), ..Default::default() },
     }
 }
 

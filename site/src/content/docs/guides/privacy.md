@@ -37,6 +37,8 @@ Someone who goes to the trouble of running many IPFS computers around your netwo
 
 On Windows the app asks GitHub for the newest version 30 seconds after it starts, and then once a day. GitHub sees your internet address and the time, as with any website; nothing else about you is sent, no version and no name. The switch **Look for new versions** in Settings stops this. Pressing *Check now* asks GitHub too, and *Update* downloads the new version from GitHub. On Linux the app never asks.
 
+The server asks GitHub at each start and once a day, also on Linux. Only a start downloads a new version from GitHub and installs it; the daily ask downloads nothing. `llm-mesh-server set updates off` stops this. GitHub sees the same: your internet address and the time, nothing else about you.
+
 ## If a code gets out
 
 Whoever has the code is a member. Create a new network, invite the people you want, and leave the old one.

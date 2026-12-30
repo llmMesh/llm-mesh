@@ -38,11 +38,24 @@ The tests open many files at once: run `ulimit -n 8192` first.
 
 A program built on one Ubuntu does not start on an older one, so the download is built on 22.04. `tools/linux-archive.sh <version>` makes the archive after a release build.
 
+## The server
+
+The server has no window and builds without the graphical libraries:
+
+```sh
+cargo build --release -p llm_mesh --no-default-features --bin llm-mesh-server
+```
+
+It is `target/release/llm-mesh-server.exe` on Windows, `target/release/llm-mesh-server` on Linux. On Linux it does not need `libfontconfig-dev`, `libxkbcommon-dev` or `libxkbcommon-x11-dev`; `gcc` and `libc6-dev` are enough.
+
+A program built on one Ubuntu does not start on an older one, so its release is built on 22.04 too. `tools/server-archive.sh <version>` makes the archive after a release build; `<version>` is the version in the release tag, with its leading `v`, as in `v0.3.0`. `tools/licenses.py --no-default-features <file> [target]` writes the licenses of the server's build.
+
 ## Where things are
 
 | Folder | |
 | --- | --- |
 | `src/ui` | The window |
+| `src/server` | The server program: arguments, commands, stopping, updating at the start, the Windows service |
 | `src/core` | The app's state, and what the window's buttons do |
 | `src/engines` | Finding engines and following what they have loaded |
 | `src/proxy` | The endpoint, and picking a machine |

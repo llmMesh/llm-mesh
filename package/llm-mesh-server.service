@@ -1,0 +1,21 @@
+[Unit]
+Description=LLM Mesh server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=llm-mesh
+ExecStart=/opt/llm-mesh/llm-mesh-server run
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=infinity
+TimeoutStopSec=150
+LimitNOFILE=8192
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/llm-mesh
+
+[Install]
+WantedBy=multi-user.target

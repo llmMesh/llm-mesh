@@ -61,6 +61,15 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         had closed it for the new one)
   - [x] a fifth, seen on the PC: `no_server_and_no_stranger_is_told_an_address_of_this_machine` took a stranger's own
         address for one of the node, when it had the same number at the other protocol (2026-12-29)
+  - [ ] that same test failed once more after its repair, when the whole suite ran in many parts at once: a stranger
+        had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
+        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
+  - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
+        2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18.
+        Again on 2026-12-30, whole suite in parts; alone 8 of 8. The cause was not looked for
+  - [ ] seen on 2026-12-30 with the whole suite in parts on a busy PC, each fine when run alone; causes not looked for:
+        `two_shared_networks_with_different_direct_addresses_end_with_one_link` (`shared.rs:370`: 31 s with one network), twice,
+        alone 20 of 20; `a_friend_who_comes_through_the_relay_gets_one_after_the_proof` (`addresses.rs:372`), once, alone 5 of 5
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.
@@ -146,6 +155,18 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         checked: fingerprint, `--self-check`, and the window and endpoint of the Windows one.
   - [ ] The owner, once: turn on immutable releases on GitHub, and two-step sign-in for every account that can
         publish (the design's "Releases"). Neither is needed for the app to work.
+
+- [ ] M12 LLM Mesh on a server, without a window (design `docs/superpowers/specs/2026-12-29-server-cli-design.md`, plan
+      `docs/superpowers/plans/2026-12-29-server-cli.md`).
+  - [x] Outline approved by the owner, who asked for plan and implementation to follow.
+  - [x] Tasks 1 to 10 of the plan, written by omp and read by Opus.
+  - [x] The whole branch read by a fresh Opus; its ten faults are corrected.
+  - [x] Seen for real: Linux under systemd, two servers in a network, Windows in a console and as a service
+        (`reports/Server checks.md`). The service had never been installable; corrected.
+  - [ ] Never seen: the service starting with Windows, and a shutdown of Windows during an answer.
+  - [ ] The first release with the server: its workflow jobs have never run. Raise the version in `Cargo.toml` first.
+  - [x] The wording of `AGENTS.md`: two programs (the owner's word, 2026-12-30). `master` with the faster tests is merged in.
+  - [ ] The first pull request, and the word on its merge.
 
 ## M1 follow-ups
 
@@ -275,6 +296,7 @@ Tests that can fail by chance on a loaded PC
 - `an_answer_arrives_after_its_stream_was_dropped_over_tcp`; one wait of 4 s in `src/network/life/tests.rs`.
 - `members_are_told_when_the_last_network_is_left_but_not_when_the_app_ends` (`src/network/life/tests.rs`, "one has left, the
   other is away"), seen on 2026-12-29 before and after the updates; the cause was not looked for.
+  Again on 2026-12-30 with the whole suite in parts; alone 9 of 9.
 - `a_member_that_asks_before_it_is_verified`, once, not again in 40 runs: probably a better connection takes the place of the
   one that carries the streams, which nobody holds yet.
 - `it_says_truly_how_busy_it_is` (`mesh-probe`): its stream of statuses ended early once, not again in 43 runs.

@@ -9,16 +9,25 @@ fn a_copy_without_the_networks_changes_none() {
     (rig.news)(NodeNews::Failed(NodeProblem::InUse));
     let (before, asked) = (rig.view(), rig.node.asked());
     let bytes = std::fs::read(networks_path(&rig.temp)).unwrap();
-    for command in [
-        create("C"),
-        join("C", InviteCode::generate().to_string()),
-        join("", b.code.to_string()),
-        Command::LeaveNetwork { id: id(&a) },
-        Command::ChooseNetwork { id: id(&b) },
-        Command::SaveSettings(Settings { port_mapping: false, ..settings_in(&rig) }),
+    let mut last_error = before.join_error.clone();
+    for (command, changes_networks) in [
+        (create("C"), true),
+        (join("C", InviteCode::generate().to_string()), true),
+        (join("", b.code.to_string()), true),
+        (Command::LeaveNetwork { id: id(&a) }, true),
+        (Command::ChooseNetwork { id: id(&b) }, false),
+        (Command::SaveSettings(Settings { port_mapping: false, ..settings_in(&rig) }), false),
     ] {
         rig.send(command);
-        assert_eq!(rig.view(), before);
+        let view = rig.view();
+        assert_eq!(
+            crate::core::state::NetworkView { join_error: before.join_error.clone(), ..view.clone() },
+            before
+        );
+        if changes_networks {
+            last_error = Some(JoinError::InUse);
+        }
+        assert_eq!(view.join_error, last_error);
     }
     assert_eq!(rig.node.asked(), asked);
     assert!(std::fs::read(networks_path(&rig.temp)).unwrap() == bytes);

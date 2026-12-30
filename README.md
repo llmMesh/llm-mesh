@@ -14,6 +14,8 @@ You run Ollama, LM Studio or llama.cpp as usual. LLM Mesh joins your computer an
 
 **[Documentation](https://llmmesh.github.io/llm-mesh/)** · [Getting started](https://llmmesh.github.io/llm-mesh/start/getting-started/) · [Releases](https://github.com/llmMesh/llm-mesh/releases)
 
+On a Linux or Windows server, `llm-mesh-server` runs the same networks, engines and endpoint without a window: [On a server](https://llmmesh.github.io/llm-mesh/guides/server/).
+
 ## Build
 
 ```sh

@@ -133,6 +133,7 @@ fn split_plain(text: &str) -> (Option<String>, &str) {
 }
 
 /// The network that a pasted invitation is to, if its code can be read.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn network_id(text: &str) -> Option<NetworkId> {
     let (_, code, _) = split(text);
     InviteCode::parse(code).ok().map(|code| code.network_id())
@@ -147,7 +148,7 @@ fn unquoted(text: &str) -> Option<&str> {
 /// of it in a row, with their hyphens. A name travels in the invitation, so it must hold neither.
 /// One of the three has to have both letters and digits, or it would be no name to be called
 /// `Anne-Lise-Marc` or `Club-2026-Lyon`. About 1 in 80 such parts of a code has none that does.
-fn holds_code(text: &str) -> bool {
+pub(crate) fn holds_code(text: &str) -> bool {
     let is_part = |part: &[u8]| {
         let has_form = part.iter().enumerate().all(|(at, byte)| match at {
             4 | 9 => *byte == b'-',

@@ -33,6 +33,25 @@ pub enum EndpointState {
     Unavailable { port: u16, reason: PortProblem },
 }
 
+/// Why the LAN is not open.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LanProblem {
+    Port(PortProblem),
+    /// The key could not be written to its file, so it is not used.
+    KeyNotSaved,
+}
+
+/// Whether the endpoint listens on the LAN, and its key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LanView {
+    /// Whether the saved settings say that the LAN is to be on.
+    pub wanted: bool,
+    /// Whether the wide listener is open now.
+    pub on: bool,
+    pub key: Option<Hidden>,
+    pub problem: Option<LanProblem>,
+}
+
 /// What is wrong with a port, for the user.
 pub fn port_sentence(port: u16, reason: PortProblem) -> String {
     match reason {
@@ -310,6 +329,8 @@ pub enum JoinError {
     Code(String),
     /// This machine is in [`MOST_NETWORKS`] already.
     TooMany,
+    /// Another copy has the settings folder and the networks in it.
+    InUse,
 }
 
 /// The networks this machine is in, and who else is.
@@ -352,7 +373,7 @@ pub enum SettingsField {
     Port,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "window"))]
 impl SettingsField {
     pub const ALL: [SettingsField; 2] = [SettingsField::DisplayName, SettingsField::Port];
 }
@@ -371,6 +392,17 @@ pub struct UpdateView {
     pub line: Option<UpdateLine>,
     /// Whether Settings offers *Update* now.
     pub can_update: bool,
+    /// Why the available version is not offered, if it is not.
+    pub not_offered: Option<NotOffered>,
+}
+
+/// Why a version that is known is not offered.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NotOffered {
+    /// Updates are off.
+    UpdatesOff,
+    /// This version failed to start here before.
+    FailedHere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -401,6 +433,7 @@ pub struct HasStarted(Arc<AtomicBool>);
 
 impl HasStarted {
     /// Sets it: the new program has said its word.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn set(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -415,6 +448,7 @@ impl HasStarted {
 pub struct Snapshot {
     pub first_run: bool,
     pub endpoint: EndpointState,
+    pub lan: LanView,
     /// Those of the user, in the order in which they were added.
     pub engines: Vec<EngineEntry>,
     pub found: Vec<FoundEngine>,
@@ -443,6 +477,7 @@ impl Snapshot {
         Self {
             first_run: false,
             endpoint: EndpointState::Listening { port: 4010 },
+            lan: LanView { wanted: false, on: false, key: None, problem: None },
             engines: Vec::new(),
             found: Vec::new(),
             adding_engine: false,
@@ -465,6 +500,7 @@ impl Snapshot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Command {
     CompleteFirstRun { display_name: String },
     /// Uses an engine in `found`. Like the next three it does nothing during first run.
@@ -500,6 +536,15 @@ pub enum Command {
     ClearJoinError,
     /// Whether this machine answers for its networks.
     SetSharing(bool),
+    /// Opens the endpoint to the LAN, or closes it. Off keeps the key.
+    #[allow(dead_code)] // the server sends it
+    SetLan(bool),
+    /// Replaces the key that opens the LAN, and the old one stops at once.
+    #[allow(dead_code)] // the server sends it
+    NewLanKey,
+    /// No more requests are let in: those in progress may finish. A waiting update is cancelled.
+    #[allow(dead_code)] // the server sends it
+    FinishUp,
     /// Starts the node again after it has failed.
     RetryNetwork,
     /// Asks GitHub for a newer release now, also with the switch off.

@@ -14,18 +14,22 @@ use super::log;
 use super::replace::{Place, WAIT_FOR_FILE};
 
 /// How long the new program has to say that it has started.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const STARTED_WITHIN: Duration = Duration::from_secs(60);
 /// How often the waiting looks whether the new program has ended or spoken.
 const POLL: Duration = Duration::from_millis(20);
 /// How long the output of a program that has ended is read for its word.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const LAST_WORDS: Duration = Duration::from_secs(5);
 /// How much of what a self-check prints is read, 1 KB.
 const MAX_SELF_CHECK_OUTPUT: u64 = 1024;
 /// The longest line of standard output that is kept, 1 KB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_LINE: usize = 1024;
 
 /// What the command line asks this copy to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Asked {
     /// Print the version and end, without settings or a window.
     SelfCheck,
@@ -43,6 +47,7 @@ pub enum After {
 }
 
 /// What the command line asks, ignoring what it does not know.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn asked(args: impl Iterator<Item = OsString>) -> Asked {
     let mut self_check = false;
     let mut after = None;
@@ -66,6 +71,7 @@ pub fn asked(args: impl Iterator<Item = OsString>) -> Asked {
     if self_check { Asked::SelfCheck } else { Asked::Run(after) }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn next_version<I: Iterator<Item = OsString>>(args: &mut std::iter::Peekable<I>) -> Option<Version> {
     let version = args.peek()?.to_str()?.parse().ok()?;
     args.next();
@@ -88,6 +94,7 @@ pub fn self_check(
     command.arg("--self-check");
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
+    command.stderr(Stdio::null());
     no_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -181,8 +188,10 @@ pub fn self_check(
 }
 
 /// The word that the new program says over its standard output once it has started.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Started(());
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Started {
     /// The token to say the word with, once the window is open and the core has published.
     pub fn new() -> Self {
@@ -198,6 +207,7 @@ impl Started {
 }
 
 /// Starting the new program and watching it start, or putting the old one back.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Restart {
     pub place: Place,
     pub from: Version,
@@ -205,6 +215,7 @@ pub struct Restart {
     pub ended_well: bool,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Restart {
     /// Starts the new program and watches it. If it fails, puts the old one back and starts it.
     pub fn go(self) {
@@ -295,6 +306,7 @@ impl Restart {
 }
 
 /// Reads lines as bytes until one is `started`, skipping lines that are too long.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn read_word(reader: &mut impl BufRead) -> bool {
     let mut line = Vec::new();
     loop {
@@ -347,6 +359,7 @@ fn read_word(reader: &mut impl BufRead) -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn trim_line(mut line: &[u8]) -> &[u8] {
     while let Some((&last, rest)) = line.split_last() {
         if last == b'\n' || last == b'\r' {
@@ -377,91 +390,26 @@ fn no_console(_command: &mut Command) {}
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
+    #[cfg(windows)]
+    use std::path::Path;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, PoisonError};
 
     use tempfile::{TempDir, tempdir};
 
     use super::*;
+    use crate::update::test_support::{
+        PATIENCE, echo, exit, log_args, program_name, script, spin, wait_args,
+    };
+    #[cfg(windows)]
+    use crate::update::test_support::wait_for;
     use crate::whole_machines::CHILDREN;
 
-    const PATIENCE: Duration = Duration::from_secs(30);
     const FOLDER: &str = "Mes amis é";
 
     fn v(text: &str) -> Version {
         text.parse().unwrap()
-    }
-
-    fn program_name() -> &'static str {
-        if cfg!(windows) { "mesh ami.cmd" } else { "mesh ami" }
-    }
-
-    fn script(path: &Path, lines: &[String]) {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).unwrap();
-        }
-        #[cfg(windows)]
-        let content = format!("@echo off\r\n{}\r\n", lines.join("\r\n"));
-        #[cfg(not(windows))]
-        let content = format!("#!/bin/sh\n{}\n", lines.join("\n"));
-        fs::write(path, content).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-
-            let mut permissions = fs::metadata(path).unwrap().permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(path, permissions).unwrap();
-        }
-    }
-
-    fn echo(text: &str) -> String {
-        format!("echo {text}")
-    }
-
-    fn exit(code: i32) -> String {
-        if cfg!(windows) { format!("exit /b {code}") } else { format!("exit {code}") }
-    }
-
-    fn log_args(file: &str) -> String {
-        if cfg!(windows) {
-            format!("echo %* > \"%~dp0{file}\"")
-        } else {
-            format!("printf '%s\\n' \"$*\" > \"$(dirname \"$0\")/{file}\"")
-        }
-    }
-
-    fn spin() -> Vec<String> {
-        if cfg!(windows) {
-            vec![":spin".to_string(), "goto spin".to_string()]
-        } else {
-            vec!["while :; do :; done".to_string()]
-        }
-    }
-
-    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-        let until = Instant::now() + PATIENCE;
-        while Instant::now() < until {
-            if done() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        panic!("timed out waiting for {what}");
-    }
-
-    fn read_args(path: &Path) -> Option<Vec<String>> {
-        fs::read_to_string(path)
-            .ok()
-            .map(|text| text.split_whitespace().map(str::to_string).collect())
-    }
-
-    fn wait_args(path: &Path, expected: &[&str]) {
-        let expected: Vec<String> = expected.iter().map(|text| text.to_string()).collect();
-        wait_for(&format!("{} to say {expected:?}", path.display()), || {
-            read_args(path).is_some_and(|args| args == expected)
-        });
     }
 
     #[cfg(windows)]
