@@ -23,6 +23,8 @@ use super::stop::{StopSignal, Wake};
 #[cfg(windows)]
 use crate::update::replace::Place;
 #[cfg(windows)]
+use windows_service::Error as ServiceError;
+#[cfg(windows)]
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
@@ -43,6 +45,16 @@ mod log;
 /// What Windows' service manager is told about this service.
 #[cfg(windows)]
 const SERVICE_NAME: &str = install::SERVICE_NAME;
+
+/// Windows' own reason and code; `ServiceError::Winapi` otherwise only says "IO error in winapi
+/// call".
+#[cfg(windows)]
+fn service_error(error: &ServiceError) -> String {
+    match error {
+        ServiceError::Winapi(winapi) => winapi.to_string(),
+        error => error.to_string(),
+    }
+}
 
 /// Said when `service-run` is started by hand, not by the service manager.
 const MANUAL_SENTENCE: &str = "This is for Windows. Use `service install`.";
@@ -126,7 +138,7 @@ pub fn service_run(asked: Asked) -> ExitCode {
     let _ = SERVICE_ASKED.set(ServiceAsked { config_dir: asked.config_dir, user });
     match service_dispatcher::start(SERVICE_NAME, ffi_service_main) {
         Ok(()) => ExitCode::from(SERVICE_RESULT.load(Ordering::SeqCst)),
-        Err(windows_service::Error::Winapi(error))
+        Err(ServiceError::Winapi(error))
             if error.raw_os_error()
                 == Some(
                     windows_sys::Win32::Foundation::ERROR_FAILED_SERVICE_CONTROLLER_CONNECT as i32,
@@ -136,7 +148,7 @@ pub fn service_run(asked: Asked) -> ExitCode {
             ExitCode::from(2)
         }
         Err(error) => {
-            eprintln!("llm-mesh-server: cannot run as a service: {error}");
+            eprintln!("llm-mesh-server: cannot run as a service: {}", service_error(&error));
             ExitCode::from(1)
         }
     }
@@ -369,6 +381,16 @@ fn stopped_status(failed: bool) -> ServiceStatus {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_service_error_says_windows_own_reason_and_code() {
+        let error = ServiceError::Winapi(std::io::Error::from_raw_os_error(5));
+        let shown = service_error(&error);
+        let reason = std::io::Error::from_raw_os_error(5).to_string();
+        assert_eq!(shown, reason);
+        assert!(shown.contains("(os error 5)"), "{shown}");
+        assert!(!shown.contains("IO error in winapi call"), "{shown}");
+    }
 
     #[test]
     fn the_controls_ask_for_a_stop_and_never_cut_answers_off() {

@@ -30,6 +30,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 
 use super::super::{folder, rights};
+use super::service_error;
 use crate::instance;
 
 /// What Windows' service manager knows this service by.
@@ -214,7 +215,7 @@ pub(super) fn remove(dir: Option<PathBuf>) -> Result<String, String> {
     }
     let windows_dir = windows_dir()?;
     let manager = ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT)
-        .map_err(|error| format!("Cannot open the service manager: {error}"))?;
+        .map_err(|error| format!("Cannot open the service manager: {}", service_error(&error)))?;
     let access = ServiceAccess::QUERY_STATUS
         | ServiceAccess::QUERY_CONFIG
         | ServiceAccess::STOP
@@ -232,11 +233,15 @@ pub(super) fn remove(dir: Option<PathBuf>) -> Result<String, String> {
                 _ => format!("Cannot open the service: {error}"),
             });
         }
-        Err(error) => return Err(format!("Cannot open the service: {error}")),
+        Err(error) => {
+            return Err(format!("Cannot open the service: {}", service_error(&error)));
+        }
     };
     let config = service
         .query_config()
-        .map_err(|error| format!("Cannot read the service's command line: {error}"))?;
+        .map_err(|error| {
+            format!("Cannot read the service's command line: {}", service_error(&error))
+        })?;
     let line = config.executable_path.as_os_str();
     let program = program_from_command_line(line)
         .ok_or_else(|| "Cannot read the program's path from the service's command line.".to_owned())?;
@@ -992,8 +997,9 @@ impl System {
     }
 
     fn manager(&self) -> Result<ServiceManager, String> {
-        ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT)
-            .map_err(|error| format!("Cannot open the service manager: {error}"))
+        ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT).map_err(
+            |error| format!("Cannot open the service manager: {}", service_error(&error)),
+        )
     }
 }
 
@@ -1015,7 +1021,9 @@ impl Steps for System {
                 Some(code) if code == ERROR_SERVICE_MARKED_FOR_DELETE as i32 => Ok(Presence::Removing),
                 _ => Err(format!("Cannot look for the service: {error}")),
             },
-            Err(error) => Err(format!("Cannot look for the service: {error}")),
+            Err(error) => {
+                Err(format!("Cannot look for the service: {}", service_error(&error)))
+            }
         }
     }
 
@@ -1085,7 +1093,9 @@ impl Steps for System {
         let manager = self.manager()?;
         let service = manager
             .open_service(SERVICE_NAME, ServiceAccess::START)
-            .map_err(|error| format!("Cannot open the service to start it: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot open the service to start it: {}", service_error(&error))
+            })?;
         match service.start::<&OsStr>(&[]) {
             Ok(()) => Ok(()),
             Err(ServiceError::Winapi(error))
@@ -1093,7 +1103,7 @@ impl Steps for System {
             {
                 Ok(())
             }
-            Err(error) => Err(format!("Cannot start the service: {error}")),
+            Err(error) => Err(format!("Cannot start the service: {}", service_error(&error))),
         }
     }
 
@@ -1101,7 +1111,9 @@ impl Steps for System {
         let manager = self.manager()?;
         let service = manager
             .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
-            .map_err(|error| format!("Cannot look at the service: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot look at the service: {}", service_error(&error))
+            })?;
         let note = log.with_file_name(crate::server::update::UPDATE_FILE);
         wait_for_running(
             within,
@@ -1111,7 +1123,9 @@ impl Steps for System {
                 service
                     .query_status()
                     .map(|status| status.current_state)
-                    .map_err(|error| format!("Cannot look at the service: {error}"))
+                    .map_err(|error| {
+                        format!("Cannot look at the service: {}", service_error(&error))
+                    })
             },
             Instant::now,
             std::thread::sleep,
@@ -1122,7 +1136,9 @@ impl Steps for System {
         let manager = self.manager()?;
         let service = manager
             .open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS)
-            .map_err(|error| format!("Cannot look at the service: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot look at the service: {}", service_error(&error))
+            })?;
         let note = log.with_file_name(crate::server::update::UPDATE_FILE);
         watch_stays_running(
             within,
@@ -1132,7 +1148,9 @@ impl Steps for System {
                 service
                     .query_status()
                     .map(|status| status.current_state)
-                    .map_err(|error| format!("Cannot look at the service: {error}"))
+                    .map_err(|error| {
+                        format!("Cannot look at the service: {}", service_error(&error))
+                    })
             },
             Instant::now,
             std::thread::sleep,
@@ -1198,10 +1216,19 @@ fn create_service_windows(spec: &ServiceSpec) -> Result<(), String> {
     }
     let configured = (|| -> Result<(), String> {
         let manager = ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT)
-            .map_err(|error| format!("Cannot open the service manager: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot open the service manager: {}", service_error(&error))
+            })?;
+        // ChangeServiceConfig2W wants SERVICE_START on the handle when a failure action asks
+        // Windows to restart the service, as the actions below do.
         let service = manager
-            .open_service(SERVICE_NAME, ServiceAccess::CHANGE_CONFIG)
-            .map_err(|error| format!("Cannot open the new service: {error}"))?;
+            .open_service(
+                SERVICE_NAME,
+                ServiceAccess::CHANGE_CONFIG | ServiceAccess::START,
+            )
+            .map_err(|error| {
+                format!("Cannot open the new service: {}", service_error(&error))
+            })?;
         let actions = (0..RESTART_ACTIONS)
             .map(|_| ServiceAction {
                 action_type: ServiceActionType::Restart,
@@ -1215,16 +1242,24 @@ fn create_service_windows(spec: &ServiceSpec) -> Result<(), String> {
                 command: None,
                 actions: Some(actions),
             })
-            .map_err(|error| format!("Cannot set how the service starts again: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot set how the service starts again: {}", service_error(&error))
+            })?;
         service
             .set_failure_actions_on_non_crash_failures(true)
             .map_err(|error| {
-                format!("Cannot set how the service starts again after an error: {error}")
+                format!(
+                    "Cannot set how the service starts again after an error: {}",
+                    service_error(&error)
+                )
             })?;
         service
             .set_preshutdown_timeout(SHUTDOWN_WAIT)
             .map_err(|error| {
-                format!("Cannot set how long Windows waits for the service at shutdown: {error}")
+                format!(
+                    "Cannot set how long Windows waits for the service at shutdown: {}",
+                    service_error(&error)
+                )
             })?;
         Ok(())
     })();
@@ -1244,7 +1279,7 @@ fn delete_service_handle(service: &windows_service::service::Service) -> Result<
         Ok(()) => {}
         Err(ServiceError::Winapi(error))
             if error.raw_os_error() == Some(ERROR_SERVICE_MARKED_FOR_DELETE as i32) => {}
-        Err(error) => return Err(format!("Cannot delete the service: {error}")),
+        Err(error) => return Err(format!("Cannot delete the service: {}", service_error(&error))),
     }
     Ok(())
 }
@@ -1252,7 +1287,7 @@ fn delete_service_handle(service: &windows_service::service::Service) -> Result<
 /// Deletes the service if it is there, after stopping it.
 fn delete_service() -> Result<(), String> {
     let manager = ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT)
-        .map_err(|error| format!("Cannot open the service manager: {error}"))?;
+        .map_err(|error| format!("Cannot open the service manager: {}", service_error(&error)))?;
     let access = ServiceAccess::QUERY_STATUS | ServiceAccess::STOP | ServiceAccess::DELETE;
     let service = match manager.open_service(SERVICE_NAME, access) {
         Ok(service) => service,
@@ -1266,7 +1301,9 @@ fn delete_service() -> Result<(), String> {
         {
             return Ok(());
         }
-        Err(error) => return Err(format!("Cannot open the service: {error}")),
+        Err(error) => {
+            return Err(format!("Cannot open the service: {}", service_error(&error)));
+        }
     };
     delete_service_handle(&service)?;
     drop(service);
@@ -1283,7 +1320,9 @@ fn wide(text: &OsStr) -> Vec<u16> {
 fn stop_service(service: &windows_service::service::Service) -> Result<(), String> {
     let status = service
         .query_status()
-        .map_err(|error| format!("Cannot look at the service: {error}"))?;
+        .map_err(|error| {
+            format!("Cannot look at the service: {}", service_error(&error))
+        })?;
     match status.current_state {
         ServiceState::Stopped => return Ok(()),
         ServiceState::StopPending => {
@@ -1296,7 +1335,7 @@ fn stop_service(service: &windows_service::service::Service) -> Result<(), Strin
         Ok(_) => {}
         Err(ServiceError::Winapi(error))
             if error.raw_os_error() == Some(ERROR_SERVICE_NOT_ACTIVE as i32) => {}
-        Err(error) => return Err(format!("Cannot stop the service: {error}")),
+        Err(error) => return Err(format!("Cannot stop the service: {}", service_error(&error))),
     }
     wait_stopped(service, SHUTDOWN_WAIT)
 }
@@ -1309,7 +1348,9 @@ fn wait_stopped(
     loop {
         let status = service
             .query_status()
-            .map_err(|error| format!("Cannot look at the service: {error}"))?;
+            .map_err(|error| {
+                format!("Cannot look at the service: {}", service_error(&error))
+            })?;
         if status.current_state == ServiceState::Stopped {
             return Ok(());
         }
