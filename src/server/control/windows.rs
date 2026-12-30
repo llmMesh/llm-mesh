@@ -730,31 +730,6 @@ mod tests {
     }
 
     #[test]
-    fn clients_that_open_and_leave_do_not_end_the_way_in() {
-        let temp = tempdir().unwrap();
-        let _listening = listen(temp.path(), None, ok_answer()).unwrap();
-        let path = pipe_path(&read_control(temp.path()).unwrap());
-        let mut workers = Vec::new();
-        for _ in 0..4 {
-            let path = path.clone();
-            workers.push(thread::spawn(move || {
-                let rt = runtime();
-                for _ in 0..50 {
-                    rt.block_on(async {
-                        let client = open_pipe(&path).await;
-                        drop(client);
-                    });
-                }
-            }));
-        }
-        for worker in workers {
-            worker.join().unwrap();
-        }
-        let reply = send(temp.path(), &Request::Status, Duration::from_secs(10)).unwrap();
-        assert_eq!(reply.code, 0);
-    }
-
-    #[test]
     fn bad_connections_do_not_stop_the_listening() {
         let temp = tempdir().unwrap();
         let _listening = listen(temp.path(), None, ok_answer()).unwrap();
@@ -789,5 +764,35 @@ mod tests {
         drop(leaving);
         let reply = send(temp.path(), &Request::Status, Duration::from_secs(5)).unwrap();
         assert_eq!(reply.code, 0);
+    }
+
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        #[test]
+        fn clients_that_open_and_leave_do_not_end_the_way_in() {
+            let temp = tempdir().unwrap();
+            let _listening = listen(temp.path(), None, ok_answer()).unwrap();
+            let path = pipe_path(&read_control(temp.path()).unwrap());
+            let mut workers = Vec::new();
+            for _ in 0..4 {
+                let path = path.clone();
+                workers.push(thread::spawn(move || {
+                    let rt = runtime();
+                    for _ in 0..50 {
+                        rt.block_on(async {
+                            let client = open_pipe(&path).await;
+                            drop(client);
+                        });
+                    }
+                }));
+            }
+            for worker in workers {
+                worker.join().unwrap();
+            }
+            let reply = send(temp.path(), &Request::Status, Duration::from_secs(10)).unwrap();
+            assert_eq!(reply.code, 0);
+        }
     }
 }

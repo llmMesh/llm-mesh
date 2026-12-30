@@ -412,26 +412,6 @@ mod tests {
     }
 
     #[test]
-    fn drop_does_not_wait_for_a_hanging_answer() {
-        let temp = tempdir().unwrap();
-        let (started_tx, started_rx) = std::sync::mpsc::channel();
-        let answer = Arc::new(Forever {
-            started: Mutex::new(Some(started_tx)),
-            never: (Mutex::new(()), Condvar::new()),
-        });
-        let listening = listen(temp.path(), None, answer).unwrap();
-        let dir = temp.path().to_path_buf();
-        let client = thread::spawn(move || {
-            send(&dir, &Request::Status, Duration::from_secs(2))
-        });
-        started_rx.recv_timeout(Duration::from_secs(5)).expect("the answer has begun");
-        let begun = Instant::now();
-        drop(listening);
-        assert!(begun.elapsed() < Duration::from_secs(7));
-        let _ = client.join();
-    }
-
-    #[test]
     fn a_reply_of_nearly_64_kb_arrives_whole() {
         let temp = tempdir().unwrap();
         let listening = listen(temp.path(), None, Arc::new(Big)).unwrap();
@@ -455,5 +435,30 @@ mod tests {
             }
         );
         drop(listening);
+    }
+
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        #[test]
+        fn drop_does_not_wait_for_a_hanging_answer() {
+            let temp = tempdir().unwrap();
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let answer = Arc::new(Forever {
+                started: Mutex::new(Some(started_tx)),
+                never: (Mutex::new(()), Condvar::new()),
+            });
+            let listening = listen(temp.path(), None, answer).unwrap();
+            let dir = temp.path().to_path_buf();
+            let client = thread::spawn(move || {
+                send(&dir, &Request::Status, Duration::from_secs(2))
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).expect("the answer has begun");
+            let begun = Instant::now();
+            drop(listening);
+            assert!(begun.elapsed() < Duration::from_secs(7));
+            let _ = client.join();
+        }
     }
 }

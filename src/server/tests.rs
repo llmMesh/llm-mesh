@@ -280,241 +280,6 @@ fn the_lan_address_is_not_loopback_when_there_is_no_way_out() {
 }
 
 #[test]
-fn every_request_works_or_says_why() {
-    let engine = StandIn::whole();
-    let machine = crate::whole_machines::Machine::new("attic", Some(B_MODEL), engine);
-    let (steer, _stop) = steer_of(&machine);
-
-    let status = steer.answer(Request::Status);
-    assert_eq!(status.code, 0);
-    assert!(status.out.contains("Server     attic, version"), "{}", status.out);
-
-    assert_eq!(steer.answer(Request::Networks).out.trim(), "none");
-    assert_eq!(steer.answer(Request::Create { name: Secret::new("") }).code, 1);
-
-    let created = steer.answer(Request::Create { name: Secret::new("Friends") });
-    assert_eq!(created.code, 0, "{}", created.err);
-    let invitation = created.out.trim().to_owned();
-    let first_id = crate::whole_machines::id_of(&invitation);
-    assert_eq!(machine.latest().network.networks.len(), 1);
-
-    let second = steer.answer(Request::Create { name: Secret::new("Friends") });
-    assert_eq!(second.code, 0, "{}", second.err);
-    let second_id = crate::whole_machines::id_of(second.out.trim());
-    assert_ne!(first_id, second_id);
-    let list = steer.answer(Request::Networks);
-    assert_eq!(list.code, 0);
-    assert!(list.out.contains("#1  Friends"), "{}", list.out);
-    assert!(list.out.contains("#2  Friends"), "{}", list.out);
-    let ambiguous = steer.answer(Request::Invite { name: Secret::new("Friends") });
-    assert_eq!(ambiguous.code, 1);
-    let by_number = steer.answer(Request::Invite { name: Secret::new("#2") });
-    assert_eq!(by_number.code, 0, "{}", by_number.err);
-    assert_eq!(crate::whole_machines::id_of(by_number.out.trim()), second_id);
-    assert_eq!(steer.answer(Request::Leave { name: Secret::new("#2") }).code, 0);
-    assert_eq!(machine.latest().network.networks.len(), 1);
-    assert_eq!(steer.answer(Request::Invite { name: Secret::new("Friends") }).code, 0);
-    assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
-    assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 1);
-    assert_eq!(steer.answer(Request::Invite { name: Secret::new("Friends") }).code, 1);
-
-    let joined =
-        steer.answer(Request::Join { name: None, text: Secret::new(invitation.clone()) });
-    assert_eq!(joined.code, 0, "{}", joined.err);
-    let bad = steer.answer(Request::Join {
-        name: None,
-        text: Secret::new("not-an-invitation-sekret"),
-    });
-    assert_eq!(bad.code, 1);
-    assert!(!bad.err.contains("sekret"), "{}", bad.err);
-    assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
-
-    let engines = steer.answer(Request::Engines);
-    assert_eq!(engines.code, 0);
-    assert!(engines.out.contains(B_MODEL), "{}", engines.out);
-
-    let own = format!("http://127.0.0.1:{}", machine.latest().settings.port);
-    let own_refused = steer.answer(Request::AddEngine {
-        address: Secret::new(own),
-        key: None,
-    });
-    assert_eq!(own_refused.code, 1);
-    let not_address = steer.answer(Request::AddEngine {
-        address: Secret::new("not an address"),
-        key: None,
-    });
-    assert_eq!(not_address.code, 1);
-    let second_engine = StandIn::whole();
-    let address = format!("127.0.0.1:{}", second_engine.port);
-    let added = steer.answer(Request::AddEngine {
-        address: Secret::new(address.clone()),
-        key: None,
-    });
-    assert_eq!(added.code, 0, "{}", added.err);
-    let bad_key = steer.answer(Request::EngineKey {
-        address: Secret::new(address.clone()),
-        key: Some(Secret::new("bad key")),
-    });
-    assert_eq!(bad_key.code, 1);
-    let good_key = steer.answer(Request::EngineKey {
-        address: Secret::new(address.clone()),
-        key: Some(Secret::new("good-key")),
-    });
-    assert_eq!(good_key.code, 0, "{}", good_key.err);
-    let removed = steer.answer(Request::RemoveEngine { address: Secret::new(address.clone()) });
-    assert_eq!(removed.code, 0, "{}", removed.err);
-    let missing = steer.answer(Request::RemoveEngine { address: Secret::new(address) });
-    assert_eq!(missing.code, 1);
-
-    let named = steer.answer(Request::SetName(Secret::new("attic")));
-    assert_eq!(named.code, 0, "{}", named.err);
-    assert_eq!(machine.latest().settings.display_name, "attic");
-    assert_eq!(steer.answer(Request::SetName(Secret::new(""))).code, 1);
-
-    let port = free_port();
-    let set_port = steer.answer(Request::SetPort(port));
-    assert_eq!(set_port.code, 0, "{}", set_port.err);
-    assert_eq!(machine.latest().settings.port, port);
-    assert_eq!(machine.latest().endpoint, EndpointState::Listening { port });
-    assert_eq!(steer.answer(Request::SetPort(80)).code, 1);
-
-    assert_eq!(steer.answer(Request::SetSwitch(super::args::Switch::Sharing, false)).code, 0);
-    assert!(!machine.latest().network.sharing);
-    assert_eq!(steer.answer(Request::SetSwitch(super::args::Switch::Sharing, true)).code, 0);
-    assert_eq!(steer.answer(Request::SetSwitch(super::args::Switch::RouterPort, false)).code, 0);
-    assert!(!machine.latest().settings.port_mapping);
-    assert_eq!(steer.answer(Request::SetSwitch(super::args::Switch::Overflow, true)).code, 0);
-    assert!(machine.latest().settings.overflow);
-    assert_eq!(steer.answer(Request::SetSwitch(super::args::Switch::Updates, false)).code, 0);
-    assert!(!machine.latest().settings.look_for_updates);
-
-    assert_eq!(steer.answer(Request::LanKey).code, 1);
-    let lan_on = steer.answer(Request::Lan(true));
-    assert_eq!(lan_on.code, 0, "{}", lan_on.err);
-    assert!(
-        lan_on.out.contains("http://")
-            || lan_on.out.contains("This computer's address on the LAN is not known now;"),
-        "{}",
-        lan_on.out
-    );
-    assert!(
-        lan_on.out.contains(&format!("The computer's firewall may have to let port {port} in.")),
-        "{}",
-        lan_on.out
-    );
-    let key = lan_on.out.lines().nth(1).expect("a key line").to_owned();
-    assert!(key.starts_with("sk-"), "{key}");
-    assert_eq!(machine.latest().lan.key.as_ref().unwrap().reveal(), key);
-    let shown = steer.answer(Request::LanKey);
-    assert_eq!(shown.code, 0);
-    assert_eq!(shown.out.trim(), key);
-    let new_key = steer.answer(Request::NewLanKey);
-    assert_eq!(new_key.code, 0, "{}", new_key.err);
-    let new_key = new_key.out.trim().to_owned();
-    assert_ne!(new_key, key);
-    assert_eq!(steer.answer(Request::LanKey).out.trim(), new_key);
-    assert_eq!(steer.answer(Request::Lan(false)).code, 0);
-    assert!(!machine.latest().lan.on);
-    assert_eq!(steer.answer(Request::LanKey).out.trim(), new_key);
-
-    assert_logs_clean(&secrets_of(&invitation).into_iter().chain([key, new_key]).collect::<Vec<_>>());
-}
-
-#[test]
-fn network_changes_say_why_when_another_copy_has_the_networks() {
-    use crate::network::life::NodeProblem;
-
-    let first = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
-    let (first_steer, _) = steer_of(&first);
-    let created = first_steer.answer(Request::Create { name: Secret::new("Friends") });
-    assert_eq!(created.code, 0, "{}", created.err);
-    let invitation = created.out.trim().to_owned();
-    let second = crate::whole_machines::Machine::in_folder(
-        first.dir.clone(),
-        &crate::whole_machines::NET,
-        "attic",
-        None,
-        StandIn::whole(),
-        |_| Vec::new(),
-    );
-    second.wait("the node is held by the first copy", Duration::from_secs(20), |now| {
-        matches!(now.network.node, NodeState::Failed(NodeProblem::InUse))
-    });
-    let (steer, _) = steer_of(&second);
-    for (reply, what) in [
-        (steer.answer(Request::Create { name: Secret::new("Other") }), "create"),
-        (
-            steer.answer(Request::Join { name: None, text: Secret::new(invitation) }),
-            "join",
-        ),
-        (steer.answer(Request::Leave { name: Secret::new("Friends") }), "leave"),
-    ] {
-        assert_eq!(reply.code, 1, "{what}: {reply:?}");
-        assert!(
-            reply.err.contains("Another copy of this app is using your networks."),
-            "{what}: {}",
-            reply.err
-        );
-    }
-    assert_eq!(second.latest().network.networks.len(), 1);
-}
-
-#[test]
-fn invitations_with_quotes_blanks_line_ends_and_a_bom_are_accepted() {
-    let machine = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
-    let (steer, _stop) = steer_of(&machine);
-    let created = steer.answer(Request::Create { name: Secret::new("Friends") });
-    assert_eq!(created.code, 0, "{}", created.err);
-    let invitation = created.out.trim().to_owned();
-    let (name, rest) = invitation.split_once(": ").expect("an invitation");
-    let code = code_in(&invitation).to_string();
-    let way = rest.split_once(" +").map(|(_, way)| way.to_owned());
-    let messy_code = code.split('-').collect::<Vec<_>>().join("-\r\n");
-    let variants = vec![
-        format!("\u{feff}{invitation}\r\n"),
-        format!("\"{invitation}\""),
-        format!("  {invitation}  \r\n"),
-        format!("\r\n{invitation}\r\n"),
-        match &way {
-            Some(way) => format!("{name}: {messy_code}\r\n +{way}"),
-            None => format!("{name}: {messy_code}"),
-        },
-    ];
-    for variant in variants {
-        assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
-        let cleaned = ask::clean_secret(variant.as_bytes()).unwrap();
-        let reply = steer.answer(Request::Join { name: None, text: Secret::new(cleaned) });
-        assert_eq!(reply.code, 0, "{}", reply.err);
-        assert_eq!(machine.latest().network.networks.len(), 1);
-    }
-    assert_logs_clean(&secrets_of(&invitation));
-}
-
-#[test]
-fn two_servers_meet_and_one_asks_the_other() {
-    let b = crate::whole_machines::Machine::new("Ben", Some(B_MODEL), streaming());
-    let a = crate::whole_machines::Machine::new("Anna", None, StandIn::whole());
-    let (steer_a, _) = steer_of(&a);
-    let (steer_b, _) = steer_of(&b);
-    let created = steer_a.answer(Request::Create { name: Secret::new("Friends") });
-    assert_eq!(created.code, 0, "{}", created.err);
-    let invitation = created.out.trim().to_owned();
-    let joined = steer_b.answer(Request::Join { name: None, text: Secret::new(invitation.clone()) });
-    assert_eq!(joined.code, 0, "{}", joined.err);
-    a.sees(&b, MachineState::Ready, MEETING);
-    let answer = a.ask(&chat(Some(B_MODEL)));
-    assert_eq!((answer.status, answer.body.as_str()), (200, streamed_by_b().as_str()));
-    assert_eq!(b.engine.got().len(), 1);
-    let status = steer_a.answer(Request::Status);
-    assert_eq!(status.code, 0);
-    assert!(status.out.contains("Ben"), "{}", status.out);
-    assert!(status.out.contains("ready"), "{}", status.out);
-    assert!(status.out.contains(B_MODEL), "{}", status.out);
-    assert!(!status.out.contains(&b.peer().to_string()), "{}", status.out);
-    assert_logs_clean(&secrets_of(&invitation));
-}
-
-#[test]
 fn stop_lets_a_streaming_answer_arrive_whole() {
     let machine = crate::whole_machines::Machine::new("Ben", Some(B_MODEL), stopping());
     let (steer, stop) = steer_of(&machine);
@@ -1302,18 +1067,258 @@ fn a_stop_that_arrives_as_late_as_the_control_channel_allows_ends_well() {
     assert_eq!(client.join().unwrap().unwrap().code, 0);
 }
 
-#[test]
-fn the_key_is_not_in_a_reply_error_or_log() {
-    let machine = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
-    let (steer, _stop) = steer_of(&machine);
-    let reply = steer.answer(Request::Create { name: Secret::new("Friends") });
-    let invitation = reply.out.trim().to_owned();
-    let secrets = secrets_of(&invitation);
-    let status = steer.answer(Request::Status);
-    for secret in &secrets {
-        assert!(!status.out.contains(secret), "{}", status.out);
-        assert!(!format!("{reply:?}").contains(secret));
+/// Left out of the fast tests, for they take seconds each.
+mod slow {
+    use super::*;
+
+    #[test]
+    fn every_request_works_or_says_why() {
+        let engine = StandIn::whole();
+        let machine = crate::whole_machines::Machine::new("attic", Some(B_MODEL), engine);
+        let (steer, _stop) = steer_of(&machine);
+
+        let status = steer.answer(Request::Status);
+        assert_eq!(status.code, 0);
+        assert!(status.out.contains("Server     attic, version"), "{}", status.out);
+
+        assert_eq!(steer.answer(Request::Networks).out.trim(), "none");
+        assert_eq!(steer.answer(Request::Create { name: Secret::new("") }).code, 1);
+
+        let created = steer.answer(Request::Create { name: Secret::new("Friends") });
+        assert_eq!(created.code, 0, "{}", created.err);
+        let invitation = created.out.trim().to_owned();
+        let first_id = crate::whole_machines::id_of(&invitation);
+        assert_eq!(machine.latest().network.networks.len(), 1);
+
+        let second = steer.answer(Request::Create { name: Secret::new("Friends") });
+        assert_eq!(second.code, 0, "{}", second.err);
+        let second_id = crate::whole_machines::id_of(second.out.trim());
+        assert_ne!(first_id, second_id);
+        let list = steer.answer(Request::Networks);
+        assert_eq!(list.code, 0);
+        assert!(list.out.contains("#1  Friends"), "{}", list.out);
+        assert!(list.out.contains("#2  Friends"), "{}", list.out);
+        let ambiguous = steer.answer(Request::Invite { name: Secret::new("Friends") });
+        assert_eq!(ambiguous.code, 1);
+        let by_number = steer.answer(Request::Invite { name: Secret::new("#2") });
+        assert_eq!(by_number.code, 0, "{}", by_number.err);
+        assert_eq!(crate::whole_machines::id_of(by_number.out.trim()), second_id);
+        assert_eq!(steer.answer(Request::Leave { name: Secret::new("#2") }).code, 0);
+        assert_eq!(machine.latest().network.networks.len(), 1);
+        assert_eq!(steer.answer(Request::Invite { name: Secret::new("Friends") }).code, 0);
+        assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
+        assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 1);
+        assert_eq!(steer.answer(Request::Invite { name: Secret::new("Friends") }).code, 1);
+
+        let joined =
+            steer.answer(Request::Join { name: None, text: Secret::new(invitation.clone()) });
+        assert_eq!(joined.code, 0, "{}", joined.err);
+        let bad = steer.answer(Request::Join {
+            name: None,
+            text: Secret::new("not-an-invitation-sekret"),
+        });
+        assert_eq!(bad.code, 1);
+        assert!(!bad.err.contains("sekret"), "{}", bad.err);
+        assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
+
+        let engines = steer.answer(Request::Engines);
+        assert_eq!(engines.code, 0);
+        assert!(engines.out.contains(B_MODEL), "{}", engines.out);
+
+        let own = format!("http://127.0.0.1:{}", machine.latest().settings.port);
+        let own_refused = steer.answer(Request::AddEngine {
+            address: Secret::new(own),
+            key: None,
+        });
+        assert_eq!(own_refused.code, 1);
+        let not_address = steer.answer(Request::AddEngine {
+            address: Secret::new("not an address"),
+            key: None,
+        });
+        assert_eq!(not_address.code, 1);
+        let second_engine = StandIn::whole();
+        let address = format!("127.0.0.1:{}", second_engine.port);
+        let added = steer.answer(Request::AddEngine {
+            address: Secret::new(address.clone()),
+            key: None,
+        });
+        assert_eq!(added.code, 0, "{}", added.err);
+        let bad_key = steer.answer(Request::EngineKey {
+            address: Secret::new(address.clone()),
+            key: Some(Secret::new("bad key")),
+        });
+        assert_eq!(bad_key.code, 1);
+        let good_key = steer.answer(Request::EngineKey {
+            address: Secret::new(address.clone()),
+            key: Some(Secret::new("good-key")),
+        });
+        assert_eq!(good_key.code, 0, "{}", good_key.err);
+        let removed = steer.answer(Request::RemoveEngine { address: Secret::new(address.clone()) });
+        assert_eq!(removed.code, 0, "{}", removed.err);
+        let missing = steer.answer(Request::RemoveEngine { address: Secret::new(address) });
+        assert_eq!(missing.code, 1);
+
+        let named = steer.answer(Request::SetName(Secret::new("attic")));
+        assert_eq!(named.code, 0, "{}", named.err);
+        assert_eq!(machine.latest().settings.display_name, "attic");
+        assert_eq!(steer.answer(Request::SetName(Secret::new(""))).code, 1);
+
+        let port = free_port();
+        let set_port = steer.answer(Request::SetPort(port));
+        assert_eq!(set_port.code, 0, "{}", set_port.err);
+        assert_eq!(machine.latest().settings.port, port);
+        assert_eq!(machine.latest().endpoint, EndpointState::Listening { port });
+        assert_eq!(steer.answer(Request::SetPort(80)).code, 1);
+
+        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Sharing, false)).code, 0);
+        assert!(!machine.latest().network.sharing);
+        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Sharing, true)).code, 0);
+        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::RouterPort, false)).code, 0);
+        assert!(!machine.latest().settings.port_mapping);
+        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Overflow, true)).code, 0);
+        assert!(machine.latest().settings.overflow);
+        assert_eq!(steer.answer(Request::SetSwitch(super::super::args::Switch::Updates, false)).code, 0);
+        assert!(!machine.latest().settings.look_for_updates);
+
+        assert_eq!(steer.answer(Request::LanKey).code, 1);
+        let lan_on = steer.answer(Request::Lan(true));
+        assert_eq!(lan_on.code, 0, "{}", lan_on.err);
+        assert!(
+            lan_on.out.contains("http://")
+                || lan_on.out.contains("This computer's address on the LAN is not known now;"),
+            "{}",
+            lan_on.out
+        );
+        assert!(
+            lan_on.out.contains(&format!("The computer's firewall may have to let port {port} in.")),
+            "{}",
+            lan_on.out
+        );
+        let key = lan_on.out.lines().nth(1).expect("a key line").to_owned();
+        assert!(key.starts_with("sk-"), "{key}");
+        assert_eq!(machine.latest().lan.key.as_ref().unwrap().reveal(), key);
+        let shown = steer.answer(Request::LanKey);
+        assert_eq!(shown.code, 0);
+        assert_eq!(shown.out.trim(), key);
+        let new_key = steer.answer(Request::NewLanKey);
+        assert_eq!(new_key.code, 0, "{}", new_key.err);
+        let new_key = new_key.out.trim().to_owned();
+        assert_ne!(new_key, key);
+        assert_eq!(steer.answer(Request::LanKey).out.trim(), new_key);
+        assert_eq!(steer.answer(Request::Lan(false)).code, 0);
+        assert!(!machine.latest().lan.on);
+        assert_eq!(steer.answer(Request::LanKey).out.trim(), new_key);
+
+        assert_logs_clean(&secrets_of(&invitation).into_iter().chain([key, new_key]).collect::<Vec<_>>());
     }
-    assert_logs_clean(&secrets);
+
+    #[test]
+    fn network_changes_say_why_when_another_copy_has_the_networks() {
+        use crate::network::life::NodeProblem;
+
+        let first = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
+        let (first_steer, _) = steer_of(&first);
+        let created = first_steer.answer(Request::Create { name: Secret::new("Friends") });
+        assert_eq!(created.code, 0, "{}", created.err);
+        let invitation = created.out.trim().to_owned();
+        let second = crate::whole_machines::Machine::in_folder(
+            first.dir.clone(),
+            &crate::whole_machines::NET,
+            "attic",
+            None,
+            StandIn::whole(),
+            |_| Vec::new(),
+        );
+        second.wait("the node is held by the first copy", Duration::from_secs(20), |now| {
+            matches!(now.network.node, NodeState::Failed(NodeProblem::InUse))
+        });
+        let (steer, _) = steer_of(&second);
+        for (reply, what) in [
+            (steer.answer(Request::Create { name: Secret::new("Other") }), "create"),
+            (
+                steer.answer(Request::Join { name: None, text: Secret::new(invitation) }),
+                "join",
+            ),
+            (steer.answer(Request::Leave { name: Secret::new("Friends") }), "leave"),
+        ] {
+            assert_eq!(reply.code, 1, "{what}: {reply:?}");
+            assert!(
+                reply.err.contains("Another copy of this app is using your networks."),
+                "{what}: {}",
+                reply.err
+            );
+        }
+        assert_eq!(second.latest().network.networks.len(), 1);
+    }
+
+    #[test]
+    fn invitations_with_quotes_blanks_line_ends_and_a_bom_are_accepted() {
+        let machine = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
+        let (steer, _stop) = steer_of(&machine);
+        let created = steer.answer(Request::Create { name: Secret::new("Friends") });
+        assert_eq!(created.code, 0, "{}", created.err);
+        let invitation = created.out.trim().to_owned();
+        let (name, rest) = invitation.split_once(": ").expect("an invitation");
+        let code = code_in(&invitation).to_string();
+        let way = rest.split_once(" +").map(|(_, way)| way.to_owned());
+        let messy_code = code.split('-').collect::<Vec<_>>().join("-\r\n");
+        let variants = vec![
+            format!("\u{feff}{invitation}\r\n"),
+            format!("\"{invitation}\""),
+            format!("  {invitation}  \r\n"),
+            format!("\r\n{invitation}\r\n"),
+            match &way {
+                Some(way) => format!("{name}: {messy_code}\r\n +{way}"),
+                None => format!("{name}: {messy_code}"),
+            },
+        ];
+        for variant in variants {
+            assert_eq!(steer.answer(Request::Leave { name: Secret::new("Friends") }).code, 0);
+            let cleaned = ask::clean_secret(variant.as_bytes()).unwrap();
+            let reply = steer.answer(Request::Join { name: None, text: Secret::new(cleaned) });
+            assert_eq!(reply.code, 0, "{}", reply.err);
+            assert_eq!(machine.latest().network.networks.len(), 1);
+        }
+        assert_logs_clean(&secrets_of(&invitation));
+    }
+
+    #[test]
+    fn two_servers_meet_and_one_asks_the_other() {
+        let b = crate::whole_machines::Machine::new("Ben", Some(B_MODEL), streaming());
+        let a = crate::whole_machines::Machine::new("Anna", None, StandIn::whole());
+        let (steer_a, _) = steer_of(&a);
+        let (steer_b, _) = steer_of(&b);
+        let created = steer_a.answer(Request::Create { name: Secret::new("Friends") });
+        assert_eq!(created.code, 0, "{}", created.err);
+        let invitation = created.out.trim().to_owned();
+        let joined = steer_b.answer(Request::Join { name: None, text: Secret::new(invitation.clone()) });
+        assert_eq!(joined.code, 0, "{}", joined.err);
+        a.sees(&b, MachineState::Ready, MEETING);
+        let answer = a.ask(&chat(Some(B_MODEL)));
+        assert_eq!((answer.status, answer.body.as_str()), (200, streamed_by_b().as_str()));
+        assert_eq!(b.engine.got().len(), 1);
+        let status = steer_a.answer(Request::Status);
+        assert_eq!(status.code, 0);
+        assert!(status.out.contains("Ben"), "{}", status.out);
+        assert!(status.out.contains("ready"), "{}", status.out);
+        assert!(status.out.contains(B_MODEL), "{}", status.out);
+        assert!(!status.out.contains(&b.peer().to_string()), "{}", status.out);
+        assert_logs_clean(&secrets_of(&invitation));
+    }
+
+    #[test]
+    fn the_key_is_not_in_a_reply_error_or_log() {
+        let machine = crate::whole_machines::Machine::new("attic", None, StandIn::whole());
+        let (steer, _stop) = steer_of(&machine);
+        let reply = steer.answer(Request::Create { name: Secret::new("Friends") });
+        let invitation = reply.out.trim().to_owned();
+        let secrets = secrets_of(&invitation);
+        let status = steer.answer(Request::Status);
+        for secret in &secrets {
+            assert!(!status.out.contains(secret), "{}", status.out);
+            assert!(!format!("{reply:?}").contains(secret));
+        }
+        assert_logs_clean(&secrets);
+    }
 }
 

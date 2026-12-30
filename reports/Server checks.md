@@ -1,8 +1,9 @@
 # Server checks
 
-What was tried for real with `llm-mesh-server` on 2026-12-30, on commit `bdfbb9a`, beyond the tests of the repository. Three
+What was tried for real with `llm-mesh-server` on 2026-12-30, beyond the tests of the repository. Three
 release builds of the same code, numbered 0.2.0, 0.3.0 and 0.4.0, had the address of a stand-in for GitHub built in; the
-engine was a stand-in too, which answers 20 words in 8 seconds and presents itself as llama.cpp.
+engine was a stand-in too, which answers 20 words in 8 seconds and presents itself as llama.cpp. Linux, the two servers and the
+Windows console were tried on commit `bdfbb9a`, the Windows service on `7400dbc`.
 
 ## Linux, under systemd: 44 checks, all passed
 
@@ -40,11 +41,35 @@ Windows 10, in a folder with a blank in its name, in no network.
 - 0.2.0 updates itself to 0.3.0: the first process starts the new program and passes its exit code on. Confirmed after 60 s.
 - 0.4.0 killed three times: the fourth start goes back to 0.3.0, and 0.4.0 is not tried again.
 
+## Windows, as a service: 47 checks, all passed
+
+On the owner's PC, Windows 10, with their consent, in a folder made for it. Only `service install`, `service remove`, starting, Windows'
+own stop and the simulated crash ran as administrator; all else came from an ordinary console. The service, its process and the
+folder were gone at the end.
+
+The first try found a fault that no test could: **`service install` failed on every PC.** Windows wants the right to start
+a service before it accepts "start it again" as a failure action, and the program had not asked for it. It took the service away
+again, as it should, and said nothing useful about the reason. Both are corrected.
+
+- `service install`: refused without administrator, beside a strange file, and a second time, each with its reason; the first two leave
+  the folder's rights as they were. The service runs as `NT SERVICE\LlmMeshServer`, starts with Windows, and is started again 5 s after a failure.
+- Rights: before, every account of the PC could read the folder and signed-in ones could write to it. With the service only its
+  account, the one who installed it, administrators and SYSTEM have any, on the folder, the program, the settings and a program that an
+  update brought. After `service remove` the service's account has none left, and the folder stays closed to the others.
+- It listens on 127.0.0.1 only. `status`, `engine add --key` and `stop` work from an ordinary console. A console copy on the same
+  settings is refused.
+- `stop`, Windows' own stop and `service remove` during an answer: the answer comes whole. After `stop` Windows does not start it again.
+- Its process killed: it runs again after 5 s.
+- Update to 0.3.0 at the start, in 7 s with Windows' wait of 5 s; confirmed after 60 s. 0.4.0 killed three times: it goes back to
+  0.3.0 by itself, and 0.4.0 is not tried again.
+- `service install --config-dir` in a folder elsewhere, with a first start that updates itself: the service is kept, commands work with
+  `--config-dir`, and `service remove` leaves that folder's rights as they were.
+- `server.log` can be read from an ordinary console and holds neither the engine's key nor the invitation that was typed.
+
 ## Not tried
 
-- **The Windows service.** `service install` and `service remove` have never run against a real service manager, only against
-  stand-ins in the tests. So nobody has seen: the rights on the folder, commands from an ordinary console, an update or a
-  crash of the service, a shutdown of Windows during an answer. Needs a disposable Windows.
+- The service starting with Windows, and a shutdown of Windows during an answer: the PC was not to be restarted. Windows 11 and
+  Windows Server. The service in a network or with the LAN open.
 - The unit file as it is, for the whole system, with its own account and `ProtectSystem=strict`.
 - Two servers on two machines or in two homes. The network layer is the app's, unchanged by this.
 - A LAN client on another machine, and a firewall between.

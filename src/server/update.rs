@@ -796,27 +796,6 @@ mod tests {
     }
 
     #[test]
-    fn no_answer_for_ten_seconds_starts_the_version_it_has() {
-        let rig = rig();
-        let stand_in = StandIn::start(|_, _, _| {
-            thread::sleep(Duration::from_secs(12));
-        });
-        let source = Source::stand_in(&stand_in.base());
-        let stop = StopSignal::new();
-        let begun = Instant::now();
-        assert_eq!(
-            at_start(&rig.place, &rig.dir, true, None, &stop, &source),
-            Next::Go(None)
-        );
-        let took = begun.elapsed();
-        assert!(took >= Duration::from_secs(9), "{took:?}");
-        assert!(took < Duration::from_secs(12), "{took:?}");
-        assert_eq!(fs::read(rig.place.program()).unwrap(), rig.old);
-        assert!(!rig.dir.join(UPDATE_FILE).exists());
-        assert!(!rig.place.new_path().exists());
-    }
-
-    #[test]
     fn a_broken_archive_is_not_installed() {
         let _alone = CHILDREN.lock().unwrap_or_else(PoisonError::into_inner);
         // The bytes that arrive are not the ones the release describes.
@@ -1336,5 +1315,31 @@ mod tests {
         fs::write(dir.join("config.json"), &damaged).unwrap();
         assert_eq!(settings(dir), (false, None));
         assert_eq!(fs::read(dir.join("config.json")).unwrap(), damaged);
+    }
+
+    /// Left out of the fast tests, for they take seconds each.
+    mod slow {
+        use super::*;
+
+        #[test]
+        fn no_answer_for_ten_seconds_starts_the_version_it_has() {
+            let rig = rig();
+            let stand_in = StandIn::start(|_, _, _| {
+                thread::sleep(Duration::from_secs(12));
+            });
+            let source = Source::stand_in(&stand_in.base());
+            let stop = StopSignal::new();
+            let begun = Instant::now();
+            assert_eq!(
+                at_start(&rig.place, &rig.dir, true, None, &stop, &source),
+                Next::Go(None)
+            );
+            let took = begun.elapsed();
+            assert!(took >= Duration::from_secs(9), "{took:?}");
+            assert!(took < Duration::from_secs(12), "{took:?}");
+            assert_eq!(fs::read(rig.place.program()).unwrap(), rig.old);
+            assert!(!rig.dir.join(UPDATE_FILE).exists());
+            assert!(!rig.place.new_path().exists());
+        }
     }
 }
