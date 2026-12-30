@@ -80,7 +80,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
         address for one of the node, when it had the same number at the other protocol (2026-12-29)
   - [ ] that same test failed once more after its repair, when the whole suite ran in many parts at once: a stranger
         had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
-        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
+        Not explained: make the failure say which address and which stream, then find out if it is chance or a leak.
+        Once more on 2026-12-30, on Windows at GitHub (`no_server_and_no_stranger_is_told_an_address_of_this_machine`)
   - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
         2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18.
         Again on 2026-12-30, whole suite in parts; alone 8 of 8. The cause was not looked for

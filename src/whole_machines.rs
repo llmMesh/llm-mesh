@@ -1626,6 +1626,8 @@ fn the_app_starts_no_program_and_writes_only_its_settings() {
     let b = Machine::in_folder(dir.into(), &NET, "Ben", Some(B_MODEL), streaming(), |_| Vec::new());
     b.join(&a.create("Home"));
     a.sees(&b, MachineState::Ready, MEETING);
+    // Until then Ben has no name to write down.
+    b.sees(&a, MachineState::NoModel, MEETING);
     assert_eq!(a.ask(&chat(Some(B_MODEL))).body, streamed_by_b());
     #[cfg(windows)]
     assert_eq!(children(), programs);
