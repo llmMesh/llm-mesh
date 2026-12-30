@@ -44,7 +44,7 @@ fn of_with(asked: Option<PathBuf>, variable: Option<OsString>, program: &Path) -
 }
 
 /// Without the `\\?\` that Windows puts before a canonical path.
-fn without_verbatim(path: PathBuf) -> PathBuf {
+pub(super) fn without_verbatim(path: PathBuf) -> PathBuf {
     #[cfg(not(windows))]
     {
         path

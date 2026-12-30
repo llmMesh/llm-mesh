@@ -17,7 +17,6 @@ pub enum How {
     Child,
     /// A Windows service ends with an error, so that Windows starts the service again.
     #[cfg(windows)]
-    #[allow(dead_code)] // task 9: the service
     EndForService,
 }
 
@@ -35,7 +34,7 @@ pub fn hand_over(place: &Place, how: How) -> ExitCode {
         #[cfg(windows)]
         How::Child => ExitCode::from(child_code(place)),
         #[cfg(windows)]
-        How::EndForService => ExitCode::from(1), // task 9: a service error
+        How::EndForService => ExitCode::from(1),
     }
 }
 

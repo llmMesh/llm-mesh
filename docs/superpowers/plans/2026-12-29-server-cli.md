@@ -337,23 +337,23 @@ pub fn hand_over(place: &Place, how: How) -> ExitCode;    pub enum How { Exec, C
 
 **Produces:** `pub fn install(dir: Option<PathBuf>) -> ExitCode; pub fn remove() -> ExitCode; pub fn service_run(asked) -> ExitCode;`
 
-- [ ] `install`, in this order: elevated; not there yet; the program's folder holds only names of ours (the program and its
+- [x] `install`, in this order: elevated; not there yet; the program's folder holds only names of ours (the program and its
       `.new/.old/.failed`, `licenses.txt`, `README*`, `llm-mesh-server-v*`, `config`); no server runs from the settings; the settings folder
       is ready; the service is made (names, account, start and recovery as in the spec, error exits count as failures, 150 s for a
       shutdown), with `service-run --user <SID of who installs> --config-dir <path>`; then the rights, which need the
       service's account to exist; started; waited 30 s for "running". A failure on the way takes the service away again.
-- [ ] Rights by `icacls` with its full path under `%SystemRoot%\System32`: on the program's folder inheritance off, full
+- [x] Rights by `icacls` with its full path under `%SystemRoot%\System32`: on the program's folder inheritance off, full
       control for SYSTEM and administrators, modify for the account and the installing user, inherited by all in it, and what is
       in it reset to that. On another `--config-dir` only modify for the account.
-- [ ] `service_run`: says at once that it runs; stop, shutdown and preshutdown ask `StopSignal` and report progress with
+- [x] `service_run`: says at once that it runs; stop, shutdown and preshutdown ask `StopSignal` and report progress with
       hints; `HandOver` and `Failed` end with a service error, `Well` with 0. Started by hand: "This is for Windows. Use
       `service install`." and code 2.
-- [ ] The log: standard error becomes a pipe, a thread writes each line with `YYYY-MM-DD HH:MM:SS` to `server.log`, moved to
+- [x] The log: standard error becomes a pipe, a thread writes each line with `YYYY-MM-DD HH:MM:SS` to `server.log`, moved to
       `server.log.1` at 5 MB. Tests with a small limit.
-- [ ] `remove`: stops (up to 150 s), deletes, takes the account's rights from both folders.
-- [ ] Tests without a service: the command line with blanks and quotes in the path, the check of the folder's names, the
+- [x] `remove`: stops (up to 150 s), deletes, takes the account's rights from both folders.
+- [x] Tests without a service: the command line with blanks and quotes in the path, the check of the folder's names, the
       arguments for `icacls`, the log. On Linux both print the spec's sentence, code 1.
-- [ ] Commit "Server: installs itself as a Windows service".
+- [x] Commit "Server: installs itself as a Windows service".
 
 ### Task 10: archives, workflows, documentation
 

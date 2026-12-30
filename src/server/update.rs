@@ -158,12 +158,10 @@ pub fn at_start(
             let starts = note.starts.saturating_add(1);
             new_version_started(dir, place, note, starts)
         }
-        Some(_) => {
-            remove_note(dir);
-            place.clean();
-            look_and_install(place, dir, looks, failed, stop, from)
-        }
-        None => {
+        other => {
+            if other.is_some() {
+                remove_note(dir);
+            }
             place.clean();
             look_and_install(place, dir, looks, failed, stop, from)
         }

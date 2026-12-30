@@ -94,6 +94,7 @@ pub fn self_check(
     command.arg("--self-check");
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
+    command.stderr(Stdio::null());
     no_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,

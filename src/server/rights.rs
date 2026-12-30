@@ -8,8 +8,8 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
 };
 use windows_sys::Win32::Security::{
-    ACL, GetSecurityDescriptorDacl, GetTokenInformation, PSECURITY_DESCRIPTOR, TOKEN_QUERY,
-    TOKEN_USER, TokenUser,
+    ACL, GetSecurityDescriptorDacl, GetTokenInformation, LookupAccountNameW, PSECURITY_DESCRIPTOR,
+    PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -88,28 +88,86 @@ pub fn current_user_sid() -> io::Result<String> {
         }
         // SAFETY: `GetTokenInformation` filled the buffer with a `TOKEN_USER` at its start.
         let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
-        let mut text: windows_sys::core::PWSTR = ptr::null_mut();
-        // SAFETY: `user.User.Sid` is a valid SID in the buffer; `text` is freed below.
-        if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut text) } == 0 {
-            return Err(account_error(io::Error::last_os_error()));
-        }
-        let mut length = 0usize;
-        // SAFETY: the system returned a NUL-terminated string in `text`.
-        let sid = unsafe {
-            while *text.add(length) != 0 {
-                length += 1;
-            }
-            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
-            LocalFree(text as HLOCAL);
-            sid
-        };
-        Ok(sid)
+        sid_to_string(user.User.Sid)
     })();
     // SAFETY: `token` came from `OpenProcessToken`.
     unsafe { CloseHandle(token) };
     result
 }
 
+/// The SID of an account by its name, as SDDL writes it. A service's account exists once the
+/// service does.
+pub fn account_sid(name: &str) -> io::Result<String> {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut sid_len = 0u32;
+    let mut domain_len = 0u32;
+    let mut use_kind: SID_NAME_USE = 0;
+    // SAFETY: null buffers ask for the sizes.
+    unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            wide.as_ptr(),
+            ptr::null_mut(),
+            &mut sid_len,
+            ptr::null_mut(),
+            &mut domain_len,
+            &mut use_kind,
+        );
+    }
+    if sid_len == 0 {
+        return Err(account_error(io::Error::last_os_error()));
+    }
+    let mut sid = vec![0u64; (sid_len as usize).div_ceil(std::mem::size_of::<u64>())];
+    let mut domain_len = domain_len.max(1);
+    let mut domain = vec![0u16; domain_len as usize];
+    // SAFETY: the buffers are writable and at least the sizes that were asked for.
+    if unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            wide.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &mut sid_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut use_kind,
+        )
+    } == 0
+    {
+        return Err(account_error(io::Error::last_os_error()));
+    }
+    sid_to_string(sid.as_mut_ptr().cast())
+}
+
+/// The text form of a SID, as SDDL writes it.
+fn sid_to_string(sid: PSID) -> io::Result<String> {
+    let mut text: windows_sys::core::PWSTR = ptr::null_mut();
+    // SAFETY: `sid` is a valid SID; `text` is freed below.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return Err(account_error(io::Error::last_os_error()));
+    }
+    let mut length = 0usize;
+    // SAFETY: the system returned a NUL-terminated string in `text`.
+    let sid = unsafe {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+        LocalFree(text as HLOCAL);
+        sid
+    };
+    Ok(sid)
+}
+
 fn account_error(error: io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("cannot read this account: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_accounts_sid_is_read_by_its_name() {
+        assert_eq!(account_sid("NT AUTHORITY\\SYSTEM").unwrap(), "S-1-5-18");
+    }
 }

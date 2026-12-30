@@ -116,28 +116,20 @@ pub(crate) fn update_text(update: &UpdateView) -> Option<String> {
         if matches!(line, UpdateLine::Found { .. } | UpdateLine::Waiting { .. })
             && let KnownRelease::Available(version) = update.known
         {
-            match update.not_offered {
-                Some(NotOffered::UpdatesOff) => {
-                    return Some(format!("Version {version} is available. Updates are off."));
-                }
-                Some(NotOffered::FailedHere) => {
-                    return Some(format!(
-                        "Version {version} is available, but it did not start here. It is not tried again."
-                    ));
-                }
-                None => {}
+            if let Some(text) = not_offered_text(version, update.not_offered) {
+                return Some(text);
             }
         }
         return Some(match line {
-            UpdateLine::Found { version } => format!(
-                "Version {version} is available. It is installed at the next start."
-            ),
+            UpdateLine::Found { version } => {
+                format!("Version {version} is available. It is installed at the next start.")
+            }
             UpdateLine::Downloading { version, percent } => {
                 format!("Downloading version {version}… {percent} %")
             }
-            UpdateLine::Waiting { version } => format!(
-                "Version {version} is available. It is installed at the next start."
-            ),
+            UpdateLine::Waiting { version } => {
+                format!("Version {version} is available. It is installed at the next start.")
+            }
             UpdateLine::Restarting => "Restarting…".to_owned(),
             UpdateLine::Failed { version, why } => format!(
                 "Version {version} was not installed: {}.",
@@ -147,16 +139,23 @@ pub(crate) fn update_text(update: &UpdateView) -> Option<String> {
         });
     }
     match update.known {
-        KnownRelease::Available(version) => Some(match update.not_offered {
-            Some(NotOffered::UpdatesOff) => {
-                format!("Version {version} is available. Updates are off.")
-            }
-            Some(NotOffered::FailedHere) => format!(
-                "Version {version} is available, but it did not start here. It is not tried again."
-            ),
-            None => format!("Version {version} is available. It is installed at the next start."),
-        }),
+        KnownRelease::Available(version) => Some(
+            not_offered_text(version, update.not_offered)
+                .unwrap_or_else(|| format!("Version {version} is available. It is installed at the next start.")),
+        ),
         _ => None,
+    }
+}
+
+fn not_offered_text(version: Version, not_offered: Option<NotOffered>) -> Option<String> {
+    match not_offered {
+        Some(NotOffered::UpdatesOff) => {
+            Some(format!("Version {version} is available. Updates are off."))
+        }
+        Some(NotOffered::FailedHere) => Some(format!(
+            "Version {version} is available, but it did not start here. It is not tried again."
+        )),
+        None => None,
     }
 }
 

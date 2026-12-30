@@ -67,6 +67,9 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
         2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18.
         Again on 2026-12-30, whole suite in parts; alone 8 of 8. The cause was not looked for
+  - [ ] seen on 2026-12-30 with the whole suite in parts on a busy PC, each fine when run alone; causes not looked for:
+        `two_shared_networks_with_different_direct_addresses_end_with_one_link` (`shared.rs:370`: 31 s with one network), twice,
+        alone 20 of 20; `a_friend_who_comes_through_the_relay_gets_one_after_the_proof` (`addresses.rs:372`), once, alone 5 of 5
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.

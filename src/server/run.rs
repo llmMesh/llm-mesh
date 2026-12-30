@@ -180,11 +180,32 @@ pub fn run(asked_dir: Option<PathBuf>, place: &Place, stop: StopSignal) -> Ended
     run_with(update::Source::real(), asked_dir, place, stop)
 }
 
+/// Runs the server as a Windows service, with the SID of who installed it for the control channel.
+#[cfg(windows)]
+pub(super) fn run_as_service(
+    asked_dir: Option<PathBuf>,
+    place: &Place,
+    stop: StopSignal,
+    user: Option<String>,
+) -> Ended {
+    run_service_with(update::Source::real(), asked_dir, place, stop, user)
+}
+
 pub(super) fn run_with(
     source: update::Source,
     asked_dir: Option<PathBuf>,
     place: &Place,
     stop: StopSignal,
+) -> Ended {
+    run_service_with(source, asked_dir, place, stop, None)
+}
+
+fn run_service_with(
+    source: update::Source,
+    asked_dir: Option<PathBuf>,
+    place: &Place,
+    stop: StopSignal,
+    user: Option<String>,
 ) -> Ended {
     let dir = folder::of(asked_dir, place.program());
     if let Err(why) = folder::prepare(&dir) {
@@ -207,7 +228,7 @@ pub(super) fn run_with(
         "preparing the server"
     };
     steering.set_stage(Stage::Starting(stage));
-    let listening = match control::listen(&dir, None, steering.clone()) {
+    let listening = match control::listen(&dir, user.as_deref(), steering.clone()) {
         Ok(listening) => listening,
         Err(e) => {
             eprintln!("llm-mesh-server: cannot listen for commands: {e}");

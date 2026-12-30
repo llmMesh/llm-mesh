@@ -306,6 +306,29 @@ fn the_real_server_answers_commands_and_stops() {
     assert_eq!(exit.and_then(|status| status.code()), Some(0));
 }
 
+#[cfg(not(windows))]
+#[test]
+fn service_commands_say_systemd_does_this_on_linux() {
+    let sentence = "On Linux, systemd does this: see llm-mesh-server.service in the archive.";
+    for args in [["service", "install"], ["service", "remove"]] {
+        let output = Command::new(server()).args(args).output().expect("run the server");
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains(sentence), "{args:?}: {err}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn service_run_by_hand_says_what_it_is_and_ends_quickly() {
+    let started = Instant::now();
+    let output = Command::new(server()).arg("service-run").output().expect("run the server");
+    assert_eq!(output.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(err.contains("This is for Windows. Use `service install`."), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
 #[test]
 fn a_client_without_a_server_says_so_with_code_3() {
     let temp = tempfile::tempdir().unwrap();

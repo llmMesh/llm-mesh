@@ -9,6 +9,7 @@ mod hand_over;
 #[cfg(windows)]
 mod rights;
 mod run;
+mod service;
 mod stop;
 mod texts;
 mod update;
@@ -37,24 +38,26 @@ pub fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match asked.what {
+    let args::Asked { config_dir, what } = asked;
+    match what {
         What::Version | What::SelfCheck => print_line(&Version::running().to_string()),
         What::Help => print(args::HELP),
         What::Run => {
             let place = crate::update::replace::Place::of(hand_over::program_path());
             let stop = StopSignal::new();
             stop::watch(stop.clone());
-            match run::run(asked.config_dir, &place, stop.clone()) {
+            match run::run(config_dir, &place, stop.clone()) {
                 Ended::Well => ExitCode::SUCCESS,
                 Ended::Failed => ExitCode::from(1),
                 Ended::HandOver if stop.is_asked() => ExitCode::SUCCESS,
                 Ended::HandOver => hand_over::hand_over(&place, how()),
             }
         }
-        What::Tell(order) => ask::tell(asked.config_dir, order),
-        What::Install | What::Remove | What::ServiceRun { .. } => {
-            eprintln!("llm-mesh-server: this command is not available yet");
-            ExitCode::from(1)
+        What::Tell(order) => ask::tell(config_dir, order),
+        What::Install => service::install(config_dir),
+        What::Remove => service::remove(config_dir),
+        What::ServiceRun { user } => {
+            service::service_run(args::Asked { config_dir, what: What::ServiceRun { user } })
         }
     }
 }
