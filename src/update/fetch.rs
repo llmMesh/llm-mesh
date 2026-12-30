@@ -14,18 +14,24 @@ use super::log;
 use super::release::{self, Release, asset_name};
 
 /// The user agent that GitHub asks for, and nothing else that tells of this machine.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const USER_AGENT: &str = "llm-mesh";
 /// How long the check has in all.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) const CHECK_TOTAL: Duration = Duration::from_secs(30);
 /// The most of the answer that is read, 1 MB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) const CHECK_LIMIT: u64 = 1024 * 1024;
 /// How long a download may go without a byte.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) const DOWNLOAD_SILENCE: Duration = Duration::from_secs(30);
 /// The most memory reserved before the first byte: what `newer` allows for a zip, 100 MB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MOST_RESERVED: u64 = 100 * 1024 * 1024;
 
 /// Where the check and the download go, and whether plain HTTP is allowed.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) struct Where {
     pub(crate) api: String,
     pub(crate) web: String,
@@ -33,10 +39,12 @@ pub(crate) struct Where {
 }
 
 /// The addresses of this build: GitHub's, or the one built in for tests of the update.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn where_to_ask() -> Where {
     Where::from_built(option_env!("LLM_MESH_UPDATE_URL"))
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Where {
     /// `built` counts only when it is a plain HTTP address of this machine, for a stand-in.
     pub(crate) fn from_built(built: Option<&str>) -> Self {
@@ -72,6 +80,7 @@ impl Where {
 /// `rustls` with its `ring` provider: no provider is installed for the whole process, for libp2p
 /// has its own. The certificates are the system's, so a virus scanner that reads HTTPS is seen.
 #[allow(deprecated)] // The ring provider has no post-quantum algorithms; that is the one chosen here.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn tls() -> TlsConfig {
     TlsConfig::builder()
         .provider(TlsProvider::Rustls)
@@ -83,10 +92,12 @@ fn tls() -> TlsConfig {
 /// The proxy set in Windows, except for a stand-in on this machine. `ureq` reads variables such
 /// as `HTTPS_PROXY` before the setting in Windows, and does not understand one proxy for each
 /// protocol (`http=a:1;https=b:2`). That is a known limit.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn proxy(where_to: &Where) -> Option<Proxy> {
     if where_to.only_https { Proxy::try_from_env() } else { None }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn check_agent(where_to: &Where) -> Agent {
     Agent::config_builder()
         .https_only(where_to.only_https)
@@ -100,6 +111,7 @@ fn check_agent(where_to: &Where) -> Agent {
         .new_agent()
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn download_agent(where_to: &Where, silent: Duration) -> Agent {
     Agent::config_builder()
         .https_only(where_to.only_https)
@@ -117,6 +129,7 @@ fn download_agent(where_to: &Where, silent: Duration) -> Agent {
 }
 
 /// Asks GitHub for the latest release and says whether it is newer than `running`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn check(where_to: &Where, running: Version) -> Result<Option<Release>, CouldNotAsk> {
     let mut answer = match check_agent(where_to).get(where_to.check_url()).call() {
         Ok(answer) => answer,
@@ -152,6 +165,7 @@ pub(crate) fn check(where_to: &Where, running: Version) -> Result<Option<Release
 /// Reads the zip of `release` into memory, and tells `progress` each percent that is higher
 /// than the one before. `silent` is how long without a byte is too long. `go_on` is looked at
 /// between reads; when it says no, the download stops and drops the connection.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn download(
     where_to: &Where,
     release: &Release,
@@ -234,6 +248,7 @@ pub(crate) fn download(
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn percent_of(received: u64, total: u64) -> u8 {
     if total == 0 {
         return 100;

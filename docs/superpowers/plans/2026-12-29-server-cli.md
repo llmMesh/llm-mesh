@@ -236,8 +236,8 @@ pub fn run(asked_dir: Option<PathBuf>, stop: StopSignal) -> Ended;
 pub enum Ended { Well, Failed, HandOver }        // HandOver: task 8
 ```
 
-- [ ] First run is completed at once with `COMPUTERNAME` or `gethostname`, else `server`.
-- [ ] Status, for example (columns by the longest name; "none" where a list is empty; no address of a machine):
+- [x] First run is completed at once with `COMPUTERNAME` or `gethostname`, else `server`.
+- [x] Status, for example (columns by the longest name; "none" where a list is empty; no address of a machine):
 ```
 Server     attic, version 0.3.0
 Endpoint   http://127.0.0.1:4010/v1, and on the LAN with its key
@@ -249,29 +249,29 @@ Engines    http://127.0.0.1:11434   Ollama   qwen3:8b (loaded), llama3 (not load
 Requests   1 running, 0 waiting
 Update     Version 0.4.0 is available. It is installed at the next start.
 ```
-- [ ] Each `Request` as in the spec, by `CoreHandle::ask` and then the snapshot, under one lock for those that change
+- [x] Each `Request` as in the spec, by `CoreHandle::ask` and then the snapshot, under one lock for those that change
       something. Settings are sent as the latest `Settings` with one field changed. `engine list` looks for engines for 3 s;
       `engine add` waits until `adding_engine` is false, 5 s at most. `create` and `invite` wait up to 20 s for `way`, then
       close the invitation in the core. Each error of the snapshot (`JoinError`, `EngineError`, `SettingsError`, `LanProblem`,
       `Notice` of a file not saved) has a sentence and code 1.
-- [ ] `lan on` prints the address of the interface that leads out (a UDP socket connected to `192.0.2.1`, nothing sent), the
+- [x] `lan on` prints the address of the interface that leads out (a UDP socket connected to `192.0.2.1`, nothing sent), the
       key, and "The computer's firewall may have to let port 4010 in."
-- [ ] The client reads secrets: hidden on a terminal, else standard input to its end, or the file; at most 64 KB; a byte
+- [x] The client reads secrets: hidden on a terminal, else standard input to its end, or the file; at most 64 KB; a byte
       order mark, blanks and line ends around it go. A closed output pipe ends it quietly.
-- [ ] Endpoint not open: `SaveSettings` with the same settings every 30 s. Node `Failed`: `RetryNetwork` every 60 s. Both
+- [x] Endpoint not open: `SaveSettings` with the same settings every 30 s. Node `Failed`: `RetryNetwork` every 60 s. Both
       under the same lock.
-- [ ] Stop: SIGTERM, SIGINT; on Windows Ctrl+C, Ctrl+Break, close, logoff, shutdown. `FinishUp`, then `gate.in_progress()` until 0, 120 s or
+- [x] Stop: SIGTERM, SIGINT; on Windows Ctrl+C, Ctrl+Break, close, logoff, shutdown. `FinishUp`, then `gate.in_progress()` until 0, 120 s or
       a second signal, then the core's end. The log says how many were cut off. `stop` answers once the core has ended, and
       only then the control channel closes.
-- [ ] The log lines of the spec, by `update::log`, each only when something changes.
-- [ ] Tests in-process with fakes of `whole_machines`: each request, well and refused; two networks of one name by `#2`; the
+- [x] The log lines of the spec, by `update::log`, each only when something changes.
+- [x] Tests in-process with fakes of `whole_machines`: each request, well and refused; two networks of one name by `#2`; the
       stop with an answer that streams (arrives whole, a new request gets 503, `status` says 1) and with one that never ends (a
       limit of 1 s in the test); invitations with quotes, blanks, `\r\n`, a byte order mark. Two servers meet over
       `test-net`, one asks the other. All output of the log during them has none of the codes and keys.
-- [ ] Tests of the real program: start, `status`, `set name`, `set port`, `lan on`, `lan key`, a second `run` (code 1), the client without a server
+- [x] Tests of the real program: start, `status`, `set name`, `set port`, `lan on`, `lan key`, a second `run` (code 1), the client without a server
       (code 3), `status` into a closed pipe, `stop`, SIGTERM on Linux. Never a network.
-- [ ] The `allow(dead_code)` at the top of `lib.rs` goes; what only the window uses gets its own.
-- [ ] Commit "Server: runs, answers commands and stops without cutting answers off".
+- [x] The `allow(dead_code)` at the top of `lib.rs` goes; what only the window uses gets its own.
+- [x] Commit "Server: runs, answers commands and stops without cutting answers off".
 
 ### Task 7: updates for either program
 

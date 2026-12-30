@@ -14,18 +14,24 @@ use super::log;
 use super::replace::{Place, WAIT_FOR_FILE};
 
 /// How long the new program has to say that it has started.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const STARTED_WITHIN: Duration = Duration::from_secs(60);
 /// How often the waiting looks whether the new program has ended or spoken.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(20);
 /// How long the output of a program that has ended is read for its word.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const LAST_WORDS: Duration = Duration::from_secs(5);
 /// How much of what a self-check prints is read, 1 KB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_SELF_CHECK_OUTPUT: u64 = 1024;
 /// The longest line of standard output that is kept, 1 KB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_LINE: usize = 1024;
 
 /// What the command line asks this copy to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Asked {
     /// Print the version and end, without settings or a window.
     SelfCheck,
@@ -35,6 +41,7 @@ pub enum Asked {
 
 /// How this copy of the app came to run after an update.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum After {
     /// The old program was replaced by version `from`.
     UpdatedFrom(Version),
@@ -43,6 +50,7 @@ pub enum After {
 }
 
 /// What the command line asks, ignoring what it does not know.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn asked(args: impl Iterator<Item = OsString>) -> Asked {
     let mut self_check = false;
     let mut after = None;
@@ -66,6 +74,7 @@ pub fn asked(args: impl Iterator<Item = OsString>) -> Asked {
     if self_check { Asked::SelfCheck } else { Asked::Run(after) }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn next_version<I: Iterator<Item = OsString>>(args: &mut std::iter::Peekable<I>) -> Option<Version> {
     let version = args.peek()?.to_str()?.parse().ok()?;
     args.next();
@@ -75,6 +84,7 @@ fn next_version<I: Iterator<Item = OsString>>(args: &mut std::iter::Peekable<I>)
 /// Starts the new program once with `--self-check` and sees that it prints `expected` and ends
 /// within `within` with code 0. `stop` is looked at within the polling interval; when it says
 /// so, the child is killed, waited for, and an error is returned.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn self_check(
     new: &Path,
     expected: Version,
@@ -181,8 +191,10 @@ pub fn self_check(
 }
 
 /// The word that the new program says over its standard output once it has started.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Started(());
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Started {
     /// The token to say the word with, once the window is open and the core has published.
     pub fn new() -> Self {
@@ -198,6 +210,7 @@ impl Started {
 }
 
 /// Starting the new program and watching it start, or putting the old one back.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Restart {
     pub place: Place,
     pub from: Version,
@@ -205,6 +218,7 @@ pub struct Restart {
     pub ended_well: bool,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Restart {
     /// Starts the new program and watches it. If it fails, puts the old one back and starts it.
     pub fn go(self) {
@@ -295,6 +309,7 @@ impl Restart {
 }
 
 /// Reads lines as bytes until one is `started`, skipping lines that are too long.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn read_word(reader: &mut impl BufRead) -> bool {
     let mut line = Vec::new();
     loop {
@@ -347,6 +362,7 @@ fn read_word(reader: &mut impl BufRead) -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn trim_line(mut line: &[u8]) -> &[u8] {
     while let Some((&last, rest)) = line.split_last() {
         if last == b'\n' || last == b'\r' {
@@ -358,12 +374,14 @@ fn trim_line(mut line: &[u8]) -> &[u8] {
     line
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Children are started without a console window of their own.
 #[cfg(windows)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn no_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
 
@@ -372,6 +390,7 @@ fn no_console(command: &mut Command) {
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn no_console(_command: &mut Command) {}
 
 #[cfg(test)]

@@ -1,9 +1,5 @@
 //! The app's modules, shared by the window's program and the server's.
 
-// The server does not use the shared modules before its own code is written; until then the
-// only entry that reaches them is the window's.
-#![cfg_attr(not(feature = "window"), allow(dead_code))]
-
 mod app_name;
 mod clock;
 mod config;

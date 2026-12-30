@@ -133,6 +133,7 @@ fn split_plain(text: &str) -> (Option<String>, &str) {
 }
 
 /// The network that a pasted invitation is to, if its code can be read.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn network_id(text: &str) -> Option<NetworkId> {
     let (_, code, _) = split(text);
     InviteCode::parse(code).ok().map(|code| code.network_id())

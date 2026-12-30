@@ -5,6 +5,7 @@ use serde::Deserialize;
 use super::Version;
 
 /// The largest zip that GitHub may announce, 100 MB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_SIZE: u64 = 100 * 1024 * 1024;
 
 /// A release that is newer than the running version, as GitHub describes it.
@@ -16,14 +17,17 @@ pub struct Release {
 }
 
 /// Whether updates are offered on this system.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub const IS_OFFERED: bool = cfg!(all(target_os = "windows", target_arch = "x86_64"));
 
 /// The name of the zip that holds the Windows program of `version`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn asset_name(version: Version) -> String {
     format!("llm-mesh-v{version}-windows-x64.zip")
 }
 
 /// The release in GitHub's answer that is newer than `running`, if one counts.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn newer(json: &[u8], running: Version) -> Option<Release> {
     #[derive(Deserialize)]
     struct Answer {
@@ -58,6 +62,7 @@ pub fn newer(json: &[u8], running: Version) -> Option<Release> {
 }
 
 /// Reads `sha256:` and 64 hex digits.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn parse_digest(digest: &str) -> Option<[u8; 32]> {
     let hex = digest.strip_prefix("sha256:")?;
     if hex.len() != 64 {
@@ -70,6 +75,7 @@ fn parse_digest(digest: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn hex_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),

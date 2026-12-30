@@ -62,7 +62,7 @@ fn saved_key(path: &Path) -> String {
 }
 
 fn lan_off() -> LanView {
-    LanView { on: false, key: None, problem: None }
+    LanView { wanted: false, on: false, key: None, problem: None }
 }
 
 #[test]
@@ -71,6 +71,7 @@ fn turning_the_lan_on_saves_the_key_opens_it_and_records_it() {
     assert_eq!(rig.h.latest().lan, lan_off());
     let snapshot = rig.h.ask(Command::SetLan(true));
     assert!(snapshot.lan.on);
+    assert!(snapshot.lan.wanted);
     assert_eq!(snapshot.lan.problem, None);
     let key = key_of(&snapshot);
     assert!(LanKey::parse(&key).is_some());
@@ -125,6 +126,7 @@ fn a_key_that_cannot_be_saved_keeps_the_lan_closed() {
     });
     let snapshot = rig.h.ask(Command::SetLan(true));
     assert!(!snapshot.lan.on);
+    assert!(!snapshot.lan.wanted);
     assert_eq!(snapshot.lan.key, None);
     assert_eq!(snapshot.lan.problem, Some(LanProblem::KeyNotSaved));
     assert!(!lets_in(&rig.cell, "sk-0000"));
@@ -185,6 +187,7 @@ fn at_the_start_a_key_that_cannot_be_saved_leaves_loopback_and_the_switch() {
     let snapshot = rig.h.latest();
     assert_eq!(snapshot.endpoint, listening(4010));
     assert!(!snapshot.lan.on);
+    assert!(snapshot.lan.wanted);
     assert_eq!(snapshot.lan.key, None);
     assert_eq!(snapshot.lan.problem, Some(LanProblem::KeyNotSaved));
     assert!(saved_config(&rig.temp).lan);
@@ -212,12 +215,34 @@ fn at_the_start_a_port_that_cannot_open_leaves_loopback_and_the_switch() {
 }
 
 #[test]
+fn at_the_start_a_closed_lan_opens_when_tried_again() {
+    let endpoint = Arc::new(FakeEndpoint::default());
+    endpoint.block_lan(4010, PortProblem::InUse);
+    let rig = rig_with(endpoint, tempfile::tempdir().unwrap(), |deps, _| {
+        let config = deps.config.as_mut().unwrap();
+        config.lan = true;
+        config.save_to(&deps.config_path).unwrap();
+    });
+    let snapshot = rig.h.latest();
+    assert!(!snapshot.lan.on);
+    assert!(snapshot.lan.wanted);
+    assert_eq!(snapshot.lan.problem, Some(LanProblem::Port(PortProblem::InUse)));
+
+    rig.endpoint.free_lan(4010);
+    let snapshot = rig.h.ask(Command::SetLan(true));
+    assert!(snapshot.lan.on);
+    assert!(snapshot.lan.wanted);
+    assert_eq!(snapshot.lan.problem, None);
+}
+
+#[test]
 fn turning_the_lan_off_keeps_the_key_and_closes_it() {
     let rig = rig(|_, _| {});
     let first = rig.h.ask(Command::SetLan(true));
     let key = key_of(&first);
     let snapshot = rig.h.ask(Command::SetLan(false));
     assert!(!snapshot.lan.on);
+    assert!(!snapshot.lan.wanted);
     assert_eq!(key_of(&snapshot), key);
     assert_eq!(saved_key(&key_file(&rig)), key);
     assert!(!lets_in(&rig.cell, &key));

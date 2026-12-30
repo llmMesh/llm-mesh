@@ -33,7 +33,7 @@ use crate::machine::{self, Outside, StartUpdate};
 use crate::network::friends::tests as friends;
 use crate::network::invitation::split;
 use crate::network::life::NodeProblem;
-use crate::proxy::Limits;
+use crate::proxy::{Gate, Limits};
 use crate::update::replace::Place;
 use crate::update::release::Release;
 use crate::update::{
@@ -50,11 +50,11 @@ mod engines;
 pub static CHILDREN: Mutex<()> = Mutex::new(());
 
 /// How long a test waits for something that needs no other machine.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 /// How long two machines may take to find each other.
-const MEETING: Duration = Duration::from_secs(60);
+pub(crate) const MEETING: Duration = Duration::from_secs(60);
 /// How long what one machine does may take to show at the other.
-const HEARD_WITHIN: Duration = Duration::from_secs(5);
+pub(crate) const HEARD_WITHIN: Duration = Duration::from_secs(5);
 /// How long one that has died without a word may be seen. Of a TCP connection the system tells the other
 /// end. Of a QUIC one nobody does: it is known when nothing has come for 10 s, and some seconds pass
 /// before that is noticed. Two machines may have one of each, and what runs over the first ends sooner.
@@ -63,40 +63,41 @@ const MISSED_WITHIN: Duration = Duration::from_secs(20);
 /// until the next dial, some 30 s later, reaches nobody.
 const OFFLINE_WITHIN: Duration = Duration::from_secs(90);
 
-const B_MODEL: &str = "b-model";
+pub(crate) const B_MODEL: &str = "b-model";
 /// That of every engine that a machine uses from its start.
-const KEY: &str = "Zt4-key-of-a-stand-in";
+pub(crate) const KEY: &str = "Zt4-key-of-a-stand-in";
 
 /// For all tests here. Those of one network do not meet those of another.
-static NET: LazyLock<TestNet> = LazyLock::new(|| TestNet::start(3));
+pub(crate) static NET: LazyLock<TestNet> = LazyLock::new(|| TestNet::start(3));
 /// For the one test that has its servers forget who announces what.
 static FORGETFUL_NET: LazyLock<TestNet> = LazyLock::new(|| TestNet::start(3));
 /// The same, for the one where they never knew it.
 static SILENT_NET: LazyLock<TestNet> = LazyLock::new(|| TestNet::start(3));
 
-struct Machine {
-    name: &'static str,
+pub(crate) struct Machine {
+    pub(crate) name: &'static str,
     /// Dropped first, which ends the machine before its folder is removed.
-    core: CoreHandle,
-    updates: RefCell<UnboundedReceiver<Arc<Snapshot>>>,
+    pub(crate) core: Arc<CoreHandle>,
+    pub(crate) updates: RefCell<UnboundedReceiver<Arc<Snapshot>>>,
     /// Everything that the core was told by the proxy and by the node, as `Debug` writes it.
-    told: Arc<Mutex<Vec<String>>>,
+    pub(crate) told: Arc<Mutex<Vec<String>>>,
     /// Of the node that was started last.
-    node: Arc<Mutex<Option<Streams>>>,
-    engine: StandIn,
-    port: u16,
-    dir: Arc<TempDir>,
+    pub(crate) node: Arc<Mutex<Option<Streams>>>,
+    pub(crate) engine: StandIn,
+    pub(crate) port: u16,
+    pub(crate) dir: Arc<TempDir>,
+    pub(crate) gate: Gate,
 }
 
 impl Machine {
     /// One that is in no network. It uses `engine` if there is a `model`, which that has loaded.
-    fn new(name: &'static str, model: Option<&str>, engine: StandIn) -> Self {
+    pub(crate) fn new(name: &'static str, model: Option<&str>, engine: StandIn) -> Self {
         Self::looking(name, model, engine, |_| Vec::new())
     }
 
     /// The same, but it looks for engines at some ports. `engine_ports` gets the one that its own
     /// endpoint is to have.
-    fn looking(
+    pub(crate) fn looking(
         name: &'static str,
         model: Option<&str>,
         engine: StandIn,
@@ -106,7 +107,7 @@ impl Machine {
     }
 
     /// The same, with the update thread that `start_update` starts.
-    fn with_update(
+    pub(crate) fn with_update(
         name: &'static str,
         model: Option<&str>,
         engine: StandIn,
@@ -125,7 +126,7 @@ impl Machine {
 
     /// The same, with its settings in the folder `settings` of `dir`, and with its node on `net`. If
     /// another one has ended there, or runs there, it has the same networks.
-    fn in_folder(
+    pub(crate) fn in_folder(
         dir: Arc<TempDir>,
         net: &'static TestNet,
         name: &'static str,
@@ -136,7 +137,7 @@ impl Machine {
         Self::in_folder_with(dir, net, name, model, engine, engine_ports, None)
     }
 
-    fn in_folder_with(
+    pub(crate) fn in_folder_with(
         dir: Arc<TempDir>,
         net: &'static TestNet,
         name: &'static str,
@@ -171,6 +172,7 @@ impl Machine {
 
         let (told, node) = (Arc::<Mutex<Vec<String>>>::default(), Arc::<Mutex<_>>::default());
         let (tells, started) = (told.clone(), node.clone());
+        let gate = Gate::default();
         let outside = Outside {
             config_dir,
             defaults: config.clone(),
@@ -186,15 +188,17 @@ impl Machine {
             after: None,
             restart: RestartCell::default(),
             has_started: HasStarted::default(),
-            gate: Default::default(),
+            gate: gate.clone(),
             clock: Arc::new(|| TimeOfDay { hour: 9, minute: 41, second: 7 }),
         };
         let inbox = Inbox::watched(Arc::new(move |news| {
             tells.lock().unwrap().push(format!("{news:?}"));
         }));
         let (core, updates) = machine::start(outside, inbox);
+        let core = Arc::new(core);
         let updates = RefCell::new(updates);
-        let mut machine = Self { name, core, updates, told, node, engine, port: config.port, dir };
+        let mut machine =
+            Self { name, core, updates, told, node, engine, port: config.port, dir, gate };
         machine.open_port();
         if let Some(model) = model {
             let loaded = [(model.to_string(), ModelShown::Loaded)];
@@ -205,8 +209,54 @@ impl Machine {
         machine
     }
 
+    /// One whose settings folder has no config yet: first run.
+    pub(crate) fn first_run(engine: StandIn) -> Self {
+        let dir = Arc::new(tempdir().unwrap());
+        let config_dir = dir.path().join("settings");
+        let port = free_port();
+        let config = Config {
+            display_name: String::new(),
+            port,
+            sharing: true,
+            port_mapping: false,
+            overflow: false,
+            look_for_updates: false,
+            failed_update: None,
+            engines: Vec::new(),
+            lan: false,
+        };
+        let (told, node) = (Arc::<Mutex<Vec<String>>>::default(), Arc::<Mutex<_>>::default());
+        let (tells, started) = (told.clone(), node.clone());
+        let gate = Gate::default();
+        let outside = Outside {
+            config_dir,
+            defaults: config.clone(),
+            engine_ports: Vec::new(),
+            start_node: Box::new(move |identity, with| {
+                let mut options = Options::on_test_net(identity, &NET);
+                (options.ports, options.relay) = (with.ports, with.relay);
+                let handle = mesh_net::start(options)?;
+                *started.lock().unwrap() = Some(handle.streams());
+                Ok(handle)
+            }),
+            start_update: None,
+            after: None,
+            restart: RestartCell::default(),
+            has_started: HasStarted::default(),
+            gate: gate.clone(),
+            clock: Arc::new(|| TimeOfDay { hour: 9, minute: 41, second: 7 }),
+        };
+        let inbox = Inbox::watched(Arc::new(move |news| {
+            tells.lock().unwrap().push(format!("{news:?}"));
+        }));
+        let (core, updates) = machine::start(outside, inbox);
+        let core = Arc::new(core);
+        let updates = RefCell::new(updates);
+        Self { name: "Anna", core, updates, told, node, engine, port, dir, gate }
+    }
+
     /// Somebody else may have been given the port in the meantime. Then it takes another one.
-    fn open_port(&mut self) {
+    pub(crate) fn open_port(&mut self) {
         for _ in 0..20 {
             if self.latest().endpoint == (EndpointState::Listening { port: self.port }) {
                 return;
@@ -223,7 +273,7 @@ impl Machine {
 
     /// Uses the engine at this port of this computer from now on. Waits until that has answered.
     #[track_caller]
-    fn uses(&self, port: u16, key: &str) {
+    pub(crate) fn uses(&self, port: u16, key: &str) {
         let address = format!("127.0.0.1:{port}");
         self.core.send(Command::AddEngine { address: address.clone().into(), key: key.into() });
         self.wait("it uses the engine", PATIENCE, |now| {
@@ -234,7 +284,7 @@ impl Machine {
 
     /// Its id among the others, once it is in a network.
     #[track_caller]
-    fn peer(&self) -> PeerId {
+    pub(crate) fn peer(&self) -> PeerId {
         self.wait("its node runs", PATIENCE, |now| {
             !matches!(now.network.node, NodeState::Off | NodeState::Starting)
         });
@@ -243,13 +293,13 @@ impl Machine {
         started.expect("its node has started").split('"').next().unwrap().parse().unwrap()
     }
 
-    fn latest(&self) -> Arc<Snapshot> {
+    pub(crate) fn latest(&self) -> Arc<Snapshot> {
         self.core.latest()
     }
 
     /// Waits until the snapshot is as it should be. Returns it.
     #[track_caller]
-    fn wait(
+    pub(crate) fn wait(
         &self,
         what: &str,
         within: Duration,
@@ -274,7 +324,7 @@ impl Machine {
 
     /// Makes a network, and returns the invitation to it.
     #[track_caller]
-    fn create(&self, name: &str) -> String {
+    pub(crate) fn create(&self, name: &str) -> String {
         self.core.send(Command::CreateNetwork { name: name.into() });
         let open = |now: &Snapshot| {
             let invitation = now.network.invitation.clone()?;
@@ -286,7 +336,7 @@ impl Machine {
 
     /// The open invitation, once it says where this machine is.
     #[track_caller]
-    fn invites(&self) -> String {
+    pub(crate) fn invites(&self) -> String {
         let open = |now: &Snapshot| {
             now.network.invitation.clone().filter(|invitation| invitation.way.is_some())
         };
@@ -296,7 +346,7 @@ impl Machine {
 
     /// Uses an invitation as it was sent.
     #[track_caller]
-    fn join(&self, invitation: &str) {
+    pub(crate) fn join(&self, invitation: &str) {
         self.core.send(Command::JoinNetwork { name: "".into(), text: invitation.into() });
         let id = id_of(invitation);
         self.wait("the network is joined", PATIENCE, |now| {
@@ -304,13 +354,13 @@ impl Machine {
         });
     }
 
-    fn leave(&self, invitation: &str) {
+    pub(crate) fn leave(&self, invitation: &str) {
         self.core.send(Command::LeaveNetwork { id: id_of(invitation) });
     }
 
     /// Waits until `other` is seen in this state.
     #[track_caller]
-    fn sees(&self, other: &Machine, state: MachineState, within: Duration) {
+    pub(crate) fn sees(&self, other: &Machine, state: MachineState, within: Duration) {
         let what = format!("{} is seen as {state:?}", other.name);
         self.wait(&what, within, |now| seen(now, other).is_some_and(|seen| seen.state == state));
     }
@@ -318,7 +368,7 @@ impl Machine {
     /// Waits until `other`, which died without a word, is shown as one that cannot answer, and then
     /// until it is offline.
     #[track_caller]
-    fn misses(&self, other: &Machine) {
+    pub(crate) fn misses(&self, other: &Machine) {
         self.wait(&format!("{} is missed", other.name), MISSED_WITHIN, |now| {
             let is_gone = |state| matches!(state, MachineState::Offline | MachineState::NoDirectLink);
             seen(now, other).is_some_and(|seen| is_gone(seen.state))
@@ -328,7 +378,7 @@ impl Machine {
 
     /// Waits until `other` is seen with so many requests that run, and that wait.
     #[track_caller]
-    fn hears(&self, other: &Machine, running: u32, waiting: u32) {
+    pub(crate) fn hears(&self, other: &Machine, running: u32, waiting: u32) {
         let what = format!("{} has {running} running and {waiting} waiting", other.name);
         self.wait(&what, HEARD_WITHIN, |now| {
             seen(now, other).is_some_and(|seen| (seen.running, seen.waiting) == (running, waiting))
@@ -337,7 +387,7 @@ impl Machine {
 
     /// Whether others may answer for it when it is busy.
     #[track_caller]
-    fn set_overflow(&self, overflow: bool) {
+    pub(crate) fn set_overflow(&self, overflow: bool) {
         let settings = Settings { overflow, ..self.latest().settings.clone() };
         self.core.send(Command::SaveSettings(settings));
         self.wait("the switch is saved", PATIENCE, |now| now.settings.overflow == overflow);
@@ -345,7 +395,7 @@ impl Machine {
 
     /// Waits until the row of the request that came last is in this state. Returns the row.
     #[track_caller]
-    fn last_row(&self, state: RequestState, within: Duration) -> RequestRow {
+    pub(crate) fn last_row(&self, state: RequestState, within: Duration) -> RequestRow {
         let now = self.wait(&format!("the last request is {state:?}"), within, |now| {
             now.activity.recent.first().is_some_and(|row| row.state == state)
         });
@@ -354,7 +404,7 @@ impl Machine {
 
     /// Waits until there are so many rows, and all are done. Returns them, the newest first.
     #[track_caller]
-    fn all_done(&self, count: usize) -> Arc<[RequestRow]> {
+    pub(crate) fn all_done(&self, count: usize) -> Arc<[RequestRow]> {
         let now = self.wait(&format!("{count} requests are done"), PATIENCE, |now| {
             let rows = &now.activity.recent;
             rows.len() == count && rows.iter().all(|row| row.state == RequestState::Done)
@@ -363,27 +413,27 @@ impl Machine {
     }
 
     /// The models that a program on this machine is offered.
-    fn offers(&self) -> Vec<String> {
+    pub(crate) fn offers(&self) -> Vec<String> {
         let list = request(self.port, local("GET /v1/models")).json();
         let models = list["data"].as_array().unwrap().iter();
         models.map(|model| model["id"].as_str().unwrap().into()).collect()
     }
 
     /// Sends what a program on this machine would, and leaves the answer to be read.
-    fn send(&self, body: &str) -> Client {
+    pub(crate) fn send(&self, body: &str) -> Client {
         let mut client = Client::connect(self.port);
         client.send(post(body));
         client
     }
 
     #[track_caller]
-    fn ask(&self, body: &str) -> Answer {
+    pub(crate) fn ask(&self, body: &str) -> Answer {
         self.send(body).answer().unwrap()
     }
 
     /// The program on this machine that asks is told that nobody has a model.
     #[track_caller]
-    fn has_nobody_to_ask(&self) {
+    pub(crate) fn has_nobody_to_ask(&self) {
         for body in [chat(Some(B_MODEL)), chat(None)] {
             let answer = self.ask(&body);
             assert_eq!((answer.status, answer.code()), (503, json!("no_model_loaded")));
@@ -392,24 +442,27 @@ impl Machine {
 }
 
 /// One that was free a moment ago.
-fn free_port() -> u16 {
+pub(crate) fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-fn seen<'a>(by: &'a Snapshot, machine: &Machine) -> Option<&'a crate::core::state::Machine> {
+pub(crate) fn seen<'a>(
+    by: &'a Snapshot,
+    machine: &Machine,
+) -> Option<&'a crate::core::state::Machine> {
     by.network.machines.iter().find(|seen| seen.name == machine.name)
 }
 
-fn code_in(invitation: &str) -> InviteCode {
+pub(crate) fn code_in(invitation: &str) -> InviteCode {
     InviteCode::parse(split(invitation).1).unwrap()
 }
 
-fn id_of(invitation: &str) -> NetworkId {
+pub(crate) fn id_of(invitation: &str) -> NetworkId {
     code_in(invitation).network_id()
 }
 
 /// A request for a streamed answer.
-fn chat(model: Option<&str>) -> String {
+pub(crate) fn chat(model: Option<&str>) -> String {
     let mut body = json!({ "stream": true, "messages": [{ "role": "user", "content": "filler" }] });
     if let Some(model) = model {
         body["model"] = model.into();
@@ -418,7 +471,7 @@ fn chat(model: Option<&str>) -> String {
 }
 
 /// What the engine of a machine that has `B_MODEL` gets for one of its own that names no model.
-fn chat_here() -> String {
+pub(crate) fn chat_here() -> String {
     chat(None).replacen('{', &format!(r#"{{"model":"{B_MODEL}","#), 1)
 }
 
@@ -430,20 +483,20 @@ fn turn(number: usize) -> String {
     json!({ "model": B_MODEL, "stream": true, "messages": messages }).to_string()
 }
 
-const STREAMED: [&str; 4] = [ROLE, WORD, LAST, DONE];
+pub(crate) const STREAMED: [&str; 4] = [ROLE, WORD, LAST, DONE];
 
 /// The same as Ben or Cleo gives it to a friend: under the name that the model has for everybody.
-fn streamed_by_b() -> String {
+pub(crate) fn streamed_by_b() -> String {
     STREAMED.concat().replace(MODEL, B_MODEL)
 }
 
 /// An answer with the name that the engine has for the model, whoever gave it.
-fn as_said(answer: &str) -> String {
+pub(crate) fn as_said(answer: &str) -> String {
     answer.replace(B_MODEL, MODEL).replace("a-model", MODEL)
 }
 
 /// An engine that streams the same answer to everything.
-fn streaming() -> StandIn {
+pub(crate) fn streaming() -> StandIn {
     StandIn::start(|call| {
         call.stream()?;
         STREAMED.iter().try_for_each(|piece| call.piece(piece))?;
@@ -452,7 +505,7 @@ fn streaming() -> StandIn {
 }
 
 /// An engine that stops in the middle of each streamed answer until it is released.
-fn stopping() -> StandIn {
+pub(crate) fn stopping() -> StandIn {
     StandIn::start(|call| {
         call.stream()?;
         call.piece(ROLE)?;
@@ -500,7 +553,7 @@ impl UpdateControl for ReadyForRestart {
 
 /// Anna and Ben in one network, as each sees the other. Returns the invitation too.
 #[track_caller]
-fn pair(engine_of_b: StandIn) -> (Machine, Machine, String) {
+pub(crate) fn pair(engine_of_b: StandIn) -> (Machine, Machine, String) {
     let a = Machine::new("Anna", None, StandIn::whole());
     let b = Machine::new("Ben", Some(B_MODEL), engine_of_b);
     let invitation = a.create("Home");
@@ -512,7 +565,7 @@ fn pair(engine_of_b: StandIn) -> (Machine, Machine, String) {
 
 /// An engine that says at once that it will answer, and nothing more until it is released: it reads
 /// the prompt.
-fn reading() -> StandIn {
+pub(crate) fn reading() -> StandIn {
     StandIn::start(|call| {
         call.stream()?;
         call.hold()?;
@@ -524,7 +577,7 @@ fn reading() -> StandIn {
 /// Anna, and Ben and Cleo with the same model, in one network, as each sees the others. Returns the
 /// invitation too. Which of the two a new conversation of Anna's goes to is another one each time.
 #[track_caller]
-fn trio(engine: impl Fn() -> StandIn) -> (Machine, [Machine; 2], String) {
+pub(crate) fn trio(engine: impl Fn() -> StandIn) -> (Machine, [Machine; 2], String) {
     let a = Machine::new("Anna", None, StandIn::whole());
     let others = ["Ben", "Cleo"].map(|name| Machine::new(name, Some(B_MODEL), engine()));
     let invitation = a.create("Home");
@@ -541,7 +594,7 @@ fn trio(engine: impl Fn() -> StandIn) -> (Machine, [Machine; 2], String) {
 
 /// Waits until the engine of one of the two has got a request. Returns that machine first.
 #[track_caller]
-fn who_is_asked([b, c]: [Machine; 2]) -> (Machine, Machine) {
+pub(crate) fn who_is_asked([b, c]: [Machine; 2]) -> (Machine, Machine) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         match [&b, &c].map(|machine| machine.engine.got().len()) {
@@ -556,7 +609,7 @@ fn who_is_asked([b, c]: [Machine; 2]) -> (Machine, Machine) {
 
 /// Reads what `stopping` gives before it stops.
 #[track_caller]
-fn begins(client: &mut Client) {
+pub(crate) fn begins(client: &mut Client) {
     assert_eq!(client.head().unwrap().status, 200);
     let mut begun = String::new();
     while begun.matches("\n\n").count() < 2 {
@@ -567,7 +620,7 @@ fn begins(client: &mut Client) {
 
 /// The answer that `client` reads breaks off, and does not look whole.
 #[track_caller]
-fn breaks_off(client: &mut Client, within: Duration) {
+pub(crate) fn breaks_off(client: &mut Client, within: Duration) {
     client.0.get_ref().set_read_timeout(Some(within)).unwrap();
     match client.piece() {
         Err(e) if !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
@@ -577,7 +630,7 @@ fn breaks_off(client: &mut Client, within: Duration) {
 
 /// Not even the head of an answer has come.
 #[track_caller]
-fn has_nothing(client: &Client) {
+pub(crate) fn has_nothing(client: &Client) {
     let stream = client.0.get_ref();
     stream.set_nonblocking(true).unwrap();
     let peeked = stream.peek(&mut [0]);
@@ -588,7 +641,7 @@ fn has_nothing(client: &Client) {
 
 /// The rest of an answer that was begun.
 #[track_caller]
-fn rest(client: &mut Client) -> String {
+pub(crate) fn rest(client: &mut Client) -> String {
     let mut rest = String::new();
     while let Some(piece) = client.piece().unwrap() {
         rest += &piece;
@@ -596,7 +649,7 @@ fn rest(client: &mut Client) -> String {
     as_said(&rest)
 }
 
-fn named(name: &str) -> MachineName {
+pub(crate) fn named(name: &str) -> MachineName {
     name.into()
 }
 
@@ -1143,17 +1196,17 @@ fn large_bodies_go_both_ways() {
 }
 
 /// A member whose streams the test opens, and that asks what the test writes.
-struct Member {
+pub(crate) struct Member {
     node: Handle,
     _dir: TempDir,
 }
 
 impl Member {
-    fn new(invitation: &str) -> Self {
+    pub(crate) fn new(invitation: &str) -> Self {
         Self::with(invitation, |_| {})
     }
 
-    fn with(invitation: &str, set: impl FnOnce(&mut TestSwitches)) -> Self {
+    pub(crate) fn with(invitation: &str, set: impl FnOnce(&mut TestSwitches)) -> Self {
         let dir = tempdir().unwrap();
         let (identity, _) = Identity::load_or_create(dir.path()).unwrap();
         let mut options = Options::on_test_net(identity, &NET);
@@ -1165,7 +1218,7 @@ impl Member {
 
     /// Waits until this end has verified `peer`, and has such a connection to it.
     #[track_caller]
-    fn meet(&self, peer: PeerId, is_so: impl Fn(Link) -> bool) {
+    pub(crate) fn meet(&self, peer: PeerId, is_so: impl Fn(Link) -> bool) {
         let deadline = Instant::now() + MEETING;
         loop {
             let status = self.node.status();
@@ -1184,7 +1237,7 @@ impl Member {
 
     /// Opens a stream and writes a request to it. The sending half stays open.
     #[track_caller]
-    fn ask(&self, peer: PeerId, request: &str) -> Client<Piped<MemberStream>> {
+    pub(crate) fn ask(&self, peer: PeerId, request: &str) -> Client<Piped<MemberStream>> {
         let opened = self.node.streams();
         let opened = runtime().block_on(async move { opened.open(peer, Need::Any).await });
         let mut client = Client(BufReader::new(Piped::new(opened.unwrap())));
@@ -1193,7 +1246,7 @@ impl Member {
     }
 }
 
-fn asks_as_member() -> String {
+pub(crate) fn asks_as_member() -> String {
     let named = format!("{MODEL_HEADER}: {B_MODEL}\r\n");
     post_to("/v1/chat/completions", &named, &chat(Some(B_MODEL)))
 }
@@ -1307,7 +1360,7 @@ fn a_member_that_asks_before_it_is_verified() {
 /// Waits until nobody writes there any more: a machine that ends waits for a slow disk no longer than a
 /// second.
 #[track_caller]
-fn wait_written(dir: &TempDir) {
+pub(crate) fn wait_written(dir: &TempDir) {
     let deadline = Instant::now() + PATIENCE;
     while FileLock::take(&dir.path().join("settings/network.lock")).is_err() {
         assert!(Instant::now() < deadline, "the folder stays locked");
@@ -1317,7 +1370,7 @@ fn wait_written(dir: &TempDir) {
 
 /// What a machine that has ended remembers.
 #[track_caller]
-fn remembered(dir: &TempDir) -> Value {
+pub(crate) fn remembered(dir: &TempDir) -> Value {
     wait_written(dir);
     let file = std::fs::read(dir.path().join("settings/friends.json")).unwrap();
     serde_json::from_slice(&file).unwrap()
@@ -1361,7 +1414,7 @@ fn anna_and_ben_restarted_meet_without_the_servers() {
 }
 
 #[track_caller]
-fn has_named_nobody(machines: [&Machine; 2]) {
+pub(crate) fn has_named_nobody(machines: [&Machine; 2]) {
     for machine in machines {
         let told = machine.told.lock().unwrap();
         let found = told.iter().filter(|news| news.contains("machines: "));
@@ -1434,8 +1487,8 @@ fn friends_of_a_network_that_was_left_are_gone_after_the_next_start() {
 }
 
 /// Neither occurs anywhere by chance.
-const PROMPT: &str = "Vq7-prompt-marker-81c6e0";
-const REPLY: &str = "Kx2-answer-marker-f59d3b";
+pub(crate) const PROMPT: &str = "Vq7-prompt-marker-81c6e0";
+pub(crate) const REPLY: &str = "Kx2-answer-marker-f59d3b";
 
 #[test]
 fn nothing_leaks() {
@@ -1651,7 +1704,7 @@ fn children() -> Vec<u32> {
     children
 }
 
-fn find_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+pub(crate) fn find_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() { find_files(&path, files) } else { files.push(path) }

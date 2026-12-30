@@ -1,21 +1,27 @@
 //! The server's program, without a window.
 
+mod answer;
 mod args;
-// The server's code calls the control channel from the next step.
-#[allow(dead_code)]
+mod ask;
 mod control;
 mod folder;
 #[cfg(windows)]
 mod rights;
+mod run;
+mod stop;
+mod texts;
+#[cfg(test)]
+mod tests;
 
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crate::instance;
-use crate::update::Version;
 use args::What;
+use run::Ended;
+use stop::StopSignal;
+
+use crate::update::Version;
 
 /// How long the server waits for another copy to close before it gives up.
 const SERVER_WAIT: Duration = Duration::from_secs(10);
@@ -32,32 +38,31 @@ pub fn run() -> ExitCode {
     match asked.what {
         What::Version | What::SelfCheck => print_line(&Version::running().to_string()),
         What::Help => print(args::HELP),
-        What::Run => start(asked.config_dir),
-        _ => {
+        What::Run => {
+            let stop = StopSignal::new();
+            stop::watch(stop.clone());
+            match run::run(asked.config_dir, stop) {
+                Ended::Well | Ended::HandOver => ExitCode::SUCCESS,
+                Ended::Failed => ExitCode::from(1),
+            }
+        }
+        What::Tell(order) => ask::tell(asked.config_dir, order),
+        What::Install | What::Remove | What::ServiceRun { .. } => {
             eprintln!("llm-mesh-server: this command is not available yet");
             ExitCode::from(1)
         }
     }
 }
 
-/// Takes the settings folder and checks it, then waits for any other copy to close.
-fn start(config_dir: Option<PathBuf>) -> ExitCode {
-    let program = std::env::current_exe()
-        .unwrap_or_else(|_| PathBuf::from("llm-mesh-server"));
-    let dir = folder::of(config_dir, &program);
-    if let Err(why) = folder::make_ready(&dir) {
-        eprintln!("llm-mesh-server: {why}");
-        return ExitCode::from(1);
+pub(crate) fn log(message: std::fmt::Arguments<'_>) {
+    #[cfg(test)]
+    {
+        let text = message.to_string();
+        tests::record(&text);
+        crate::update::log(format_args!("{text}"));
     }
-    let _instance = match instance::start_server(&dir, SERVER_WAIT) {
-        Ok(instance) => instance,
-        Err(holder) => {
-            eprintln!("llm-mesh-server: {}", holder.sentence(&dir));
-            return ExitCode::from(1);
-        }
-    };
-    eprintln!("llm-mesh-server: this command is not available yet");
-    ExitCode::from(1)
+    #[cfg(not(test))]
+    crate::update::log(message);
 }
 
 fn print_line(text: &str) -> ExitCode {

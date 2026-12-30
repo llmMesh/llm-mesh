@@ -44,6 +44,9 @@ pub enum LanProblem {
 /// Whether the endpoint listens on the LAN, and its key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LanView {
+    /// Whether the saved settings say that the LAN is to be on.
+    pub wanted: bool,
+    /// Whether the wide listener is open now.
     pub on: bool,
     pub key: Option<Hidden>,
     pub problem: Option<LanProblem>,
@@ -368,7 +371,7 @@ pub enum SettingsField {
     Port,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "window"))]
 impl SettingsField {
     pub const ALL: [SettingsField; 2] = [SettingsField::DisplayName, SettingsField::Port];
 }
@@ -417,6 +420,7 @@ pub struct HasStarted(Arc<AtomicBool>);
 
 impl HasStarted {
     /// Sets it: the new program has said its word.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn set(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -460,7 +464,7 @@ impl Snapshot {
         Self {
             first_run: false,
             endpoint: EndpointState::Listening { port: 4010 },
-            lan: LanView { on: false, key: None, problem: None },
+            lan: LanView { wanted: false, on: false, key: None, problem: None },
             engines: Vec::new(),
             found: Vec::new(),
             adding_engine: false,
@@ -483,6 +487,7 @@ impl Snapshot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Command {
     CompleteFirstRun { display_name: String },
     /// Uses an engine in `found`. Like the next three it does nothing during first run.

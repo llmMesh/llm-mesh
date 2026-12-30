@@ -10,9 +10,6 @@ use crate::instance::{self, Start};
 use crate::machine::{self, Outside, StartUpdate};
 use crate::{clock, core, network, ui, update};
 
-/// The ports that engines have by default: Ollama, LM Studio, llama.cpp and PolyStrata, KoboldCpp,
-/// vLLM, Jan, GPT4All, text-generation-webui.
-const USUAL_PORTS: [u16; 8] = [11434, 1234, 8080, 5001, 8000, 1337, 4891, 5000];
 /// How long a copy that is closing may take: it stops its endpoint and its node.
 const CLOSING_WITHIN: Duration = Duration::from_secs(10);
 
@@ -66,7 +63,7 @@ pub fn run() {
     let outside = Outside {
         config_dir,
         defaults: Config::defaults(),
-        engine_ports: USUAL_PORTS.into(),
+        engine_ports: machine::USUAL_PORTS.into(),
         start_node: Box::new(network::life::on_public_net),
         start_update,
         after,

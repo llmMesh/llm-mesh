@@ -64,6 +64,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [ ] that same test failed once more after its repair, when the whole suite ran in many parts at once: a stranger
         had heard something that looks like an address of the node (`addresses.rs:292`). Alone it passed 61 times of 61.
         Not explained: make the failure say which address and which stream, then find out if it is chance or a leak
+  - [ ] `relay_first_holds_for_members_with_an_open_address` (`direct.rs:197`) failed once in the same way of running, on
+        2026-12-29: only the direct link was seen, not the relayed one before it. Alone it passed 18 times of 18
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.

@@ -70,8 +70,9 @@ impl Lan {
         self.on
     }
 
-    pub fn view(&self) -> LanView {
+    pub fn view(&self, wanted: bool) -> LanView {
         LanView {
+            wanted,
             on: self.on,
             key: self.key.as_ref().map(|key| Hidden::new(key.reveal())),
             problem: self.problem,

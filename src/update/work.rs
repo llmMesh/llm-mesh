@@ -18,15 +18,19 @@ use super::restart;
 pub use super::{CouldNotAsk, FetchId, UpdateControl, UpdateNews, UpdateSink};
 
 /// How often the thread that waits for a download looks whether it was cancelled.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const POLL: Duration = Duration::from_millis(20);
 /// How long the new program has to pass its self-check.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const SELF_CHECK: Duration = Duration::from_secs(20);
 
 /// Starts the update thread. A `.new` left from before is removed by it.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn start(place: Place, news: UpdateSink) -> io::Result<impl UpdateControl> {
     start_in(place, news, fetch::where_to_ask())
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn start_in(place: Place, news: UpdateSink, where_to: Where) -> io::Result<Control> {
     let shared = Arc::new(Shared {
         place,
@@ -42,6 +46,7 @@ fn start_in(place: Place, news: UpdateSink, where_to: Where) -> io::Result<Contr
     Ok(Control { shared, commands: Mutex::new(sender), _updating: handle })
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 struct Control {
     shared: Arc<Shared>,
     commands: Mutex<mpsc::Sender<Command>>,
@@ -104,11 +109,13 @@ impl UpdateControl for Control {
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 enum Command {
     Cancel,
     Fetch { fetch: FetchId, token: u64, release: Release },
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 struct Shared {
     place: Place,
     news: UpdateSink,
@@ -116,12 +123,14 @@ struct Shared {
     state: Mutex<State>,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 struct State {
     current: Option<u64>,
     next_token: u64,
     checking: bool,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Shared {
     fn begin_fetch(&self) -> u64 {
         let mut state = lock(&self.state);
@@ -168,12 +177,14 @@ impl Shared {
 }
 
 /// Runs a check and always ends in `finish_check`: a check that panics is `CouldNotAsk`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn run_check(shared: Arc<Shared>, check: impl FnOnce(&Where) -> Result<Option<Release>, CouldNotAsk>) {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(|| check(&shared.where_to)))
         .unwrap_or(Err(CouldNotAsk));
     shared.finish_check(result);
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn run(shared: Arc<Shared>, commands: mpsc::Receiver<Command>) {
     // Only this thread touches `.new`, and it starts by removing one left from before.
     shared.place.drop_new();
@@ -188,6 +199,7 @@ fn run(shared: Arc<Shared>, commands: mpsc::Receiver<Command>) {
     shared.place.drop_new();
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn fetch_worker(shared: &Arc<Shared>, token: u64, fetch: FetchId, release: Release) {
     if !shared.is_current(token) {
         shared.place.drop_new();
@@ -288,6 +300,7 @@ fn fetch_worker(shared: &Arc<Shared>, token: u64, fetch: FetchId, release: Relea
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

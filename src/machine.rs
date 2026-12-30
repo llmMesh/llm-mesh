@@ -23,6 +23,9 @@ use crate::proxy::{
 use crate::update::restart::After;
 use crate::update::{UpdateControl, UpdateSink};
 
+/// The ports that engines have by default: Ollama, LM Studio, llama.cpp and PolyStrata, KoboldCpp,
+/// vLLM, Jan, GPT4All, text-generation-webui.
+pub const USUAL_PORTS: [u16; 8] = [11434, 1234, 8080, 5001, 8000, 1337, 4891, 5000];
 const CORE_TICK: Duration = Duration::from_millis(200);
 /// A second more than the node may take to end, so that it is not cut off at the very end of that.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(6);

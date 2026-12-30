@@ -12,18 +12,22 @@ use super::log;
 use super::package::Package;
 
 /// How long a rename or a removal waits for a file that something else holds for a moment.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(super) const WAIT_FOR_FILE: Duration = Duration::from_secs(5);
 /// How long the waiting between two tries is.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const PAUSE: Duration = Duration::from_millis(50);
 
 /// The program and the two names beside it: `<stem>.new.exe` and `<stem>.old.exe`.
 #[derive(Clone, Debug)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Place {
     pub(super) program: PathBuf,
     pub(super) new: PathBuf,
     pub(super) old: PathBuf,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 impl Place {
     /// The place of the program at `program`.
     pub fn of(program: PathBuf) -> Self {
@@ -226,15 +230,19 @@ impl Place {
 }
 
 /// A step of `swap`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 type Step = fn(&Place, Duration) -> io::Result<()>;
 
 /// The way with a hard link: `.old` becomes another name of the running program, then `.new`
 /// takes the program's name in one step.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const WITH_LINK: [Step; 2] = [Place::link_old, Place::replace_with_new];
 
 /// The way for a disk without hard links: the program becomes `.old`, then `.new` takes its name.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const WITH_TWO_RENAMES: [Step; 2] = [Place::move_old_away, Place::replace_with_new];
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn run(steps: &[Step], place: &Place, within: Duration) -> io::Result<()> {
     for step in steps {
         step(place, within)?;
@@ -242,18 +250,21 @@ fn run(steps: &[Step], place: &Place, within: Duration) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn beside(program: &Path, suffix: &str) -> PathBuf {
     let mut name = program.file_stem().map(OsString::from).unwrap_or_default();
     name.push(suffix);
     program.with_file_name(name)
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn write_problem(error: &io::Error) -> UpdateProblem {
     if error.kind() == io::ErrorKind::StorageFull {
         UpdateProblem::DiskFull
@@ -262,11 +273,13 @@ fn write_problem(error: &io::Error) -> UpdateProblem {
     }
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn rename_within(from: &Path, to: &Path, within: Duration) -> io::Result<()> {
     retry(within, || fs::rename(from, to))
 }
 
 /// Repeats an operation that something else holds for a moment, up to `within`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn retry<T>(within: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let deadline = Instant::now() + within;
     loop {
@@ -285,10 +298,12 @@ fn retry<T>(within: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io:
 }
 
 /// Whether another process holds the file for a moment: Windows refuses with 5, 32 or 33.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn held(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(5 | 32 | 33)) || error.kind() == io::ErrorKind::WouldBlock
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }

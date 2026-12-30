@@ -9,10 +9,12 @@ use zip::result::ZipError;
 use super::release::Release;
 
 /// The largest program that is unpacked from a zip, 200 MB.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
 
 /// What is taken out of a release's zip.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct Package {
     pub program: Vec<u8>,
     pub licenses: Option<Vec<u8>>,
@@ -20,9 +22,11 @@ pub struct Package {
 
 /// The zip is not the one that the release describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub struct BadPackage;
 
 /// Checks the zip against the release, then takes its program and licenses.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn open(zip: &[u8], release: &Release) -> Result<Package, BadPackage> {
     if zip.len() as u64 != release.size {
         return Err(BadPackage);
@@ -35,6 +39,7 @@ pub fn open(zip: &[u8], release: &Release) -> Result<Package, BadPackage> {
 }
 
 /// Unpacks the program and, if there, the licenses, counting both while reading.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn unpack(zip: &[u8], limit: u64) -> Result<Package, BadPackage> {
     let mut archive = ZipArchive::new(Cursor::new(zip)).map_err(|_| BadPackage)?;
     let program = {
@@ -50,6 +55,7 @@ fn unpack(zip: &[u8], limit: u64) -> Result<Package, BadPackage> {
 }
 
 /// Reads an entry in full, refusing more than `limit` bytes.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn read_limited(mut reader: impl Read, limit: u64) -> Result<Vec<u8>, BadPackage> {
     let mut bytes = Vec::new();
     let mut buf = [0u8; 64 * 1024];

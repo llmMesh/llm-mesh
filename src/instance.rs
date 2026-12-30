@@ -33,6 +33,7 @@ pub struct Instance {
     dir: std::path::PathBuf,
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum Start {
     /// This copy is to run. Without an `Instance` nothing keeps others out.
     First(Option<Instance>),
@@ -88,6 +89,22 @@ fn read_id(id_path: &Path) -> Option<(u32, Holder)> {
     Some((id, Holder::Window))
 }
 
+/// Which copy has the settings folder `dir`, if one does.
+pub fn holder(dir: &Path) -> Option<Holder> {
+    let lock_path = dir.join(LOCK_FILE);
+    if !lock_path.exists() {
+        return None;
+    }
+    match FileLock::take(&lock_path) {
+        Ok(lock) => {
+            drop(lock);
+            None
+        }
+        Err(TryLockError::WouldBlock) => read_id(&dir.join(ID_FILE)).map(|(_, holder)| holder),
+        Err(TryLockError::Error(_)) => None,
+    }
+}
+
 /// Takes the settings folder for a server, waiting up to `wait` for another copy to close.
 /// On the holder that is there when it gives up.
 pub fn start_server(dir: &Path, wait: Duration) -> Result<Instance, Holder> {
@@ -129,10 +146,12 @@ pub fn start_server(dir: &Path, wait: Duration) -> Result<Instance, Holder> {
 /// Decides whether this copy is to run with the settings folder `dir`. `show` is given the other
 /// copy's id, brings its window to the front, and says whether it has one. A copy without a window
 /// is about to have one, or closing: that is waited for, up to `wait`.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn start(dir: &Path, show: impl FnMut(u32) -> bool, wait: Duration) -> Start {
     start_with(dir, show, wait, thread::sleep)
 }
 
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 fn start_with(
     dir: &Path,
     mut show: impl FnMut(u32) -> bool,
@@ -190,6 +209,7 @@ fn start_with(
 /// Brings the window of the copy that runs with the settings folder `dir` to the front, and says
 /// whether it has one. On Windows that is the process `id`.
 #[cfg(windows)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn show_window(_dir: &Path, id: u32) -> bool {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{

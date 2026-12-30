@@ -16,6 +16,7 @@ pub(crate) mod updates;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -192,12 +193,15 @@ pub struct CoreHandle {
     /// Puts a command on the core's inbox.
     commands: Box<dyn Fn(Command) + Send + Sync>,
     /// Puts a command on the core's inbox and waits for the snapshot after it.
-    #[allow(dead_code)] // the server asks through it
     ask: Box<dyn Fn(Command) -> Arc<Snapshot> + Send + Sync>,
     latest: Arc<Mutex<Arc<Snapshot>>>,
     /// Disconnects when the core thread has ended, however it ended.
-    ended: mpsc::Receiver<()>,
+    ended: Mutex<mpsc::Receiver<()>>,
     shutdown_timeout: Duration,
+    /// `Shutdown` was already sent.
+    shutdown_sent: AtomicBool,
+    /// The core thread has ended, normally or by a panic.
+    ended_flag: Arc<AtomicBool>,
 }
 
 /// Starts the core thread and returns at once. The receiver gets every published snapshot,
@@ -210,28 +214,58 @@ pub fn spawn(deps: CoreDeps, inbox: Inbox) -> (CoreHandle, UnboundedReceiver<Arc
     let core = Core::new(deps, snapshots);
     let latest = core.latest.clone();
     let (running, ended) = mpsc::channel();
+    let ended_flag = Arc::new(AtomicBool::new(false));
+    let ended_flag_thread = ended_flag.clone();
     std::thread::Builder::new()
         .name("core".into())
         .spawn(move || {
-            let _running: mpsc::Sender<()> = running; // dropped last, once the core is gone
+            struct MarkEnded(Arc<AtomicBool>);
+            impl Drop for MarkEnded {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _mark = MarkEnded(ended_flag_thread);
+            let _running: mpsc::Sender<()> = running; // dropped first, once the core is gone
             core.run(received, tick);
         })
         .expect("the system can start a thread");
     let command_messages = messages.clone();
     let ask_messages = messages;
     let ask_latest = latest.clone();
+    let ask_ended = ended_flag.clone();
     // Fails only if the core has already shut down, when there is nothing left to do.
     let commands = Box::new(move |cmd| drop(command_messages.send(Msg::Command(cmd))));
     let ask = Box::new(move |cmd| {
         let (reply, answer) = mpsc::channel();
-        if ask_messages.send(Msg::Ask { command: cmd, reply }).is_ok()
-            && let Ok(snapshot) = answer.recv()
-        {
-            return snapshot;
+        if ask_messages.send(Msg::Ask { command: cmd, reply }).is_err() {
+            return ask_latest.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
         }
-        ask_latest.lock().unwrap().clone()
+        loop {
+            match answer.recv_timeout(Duration::from_millis(50)) {
+                Ok(snapshot) => return snapshot,
+                Err(RecvTimeoutError::Timeout) if !ask_ended.load(Ordering::SeqCst) => {}
+                Err(_) => {
+                    return ask_latest
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .clone();
+                }
+            }
+        }
     });
-    (CoreHandle { commands, ask, latest, ended, shutdown_timeout }, receiver)
+    (
+        CoreHandle {
+            commands,
+            ask,
+            latest,
+            ended: Mutex::new(ended),
+            shutdown_timeout,
+            shutdown_sent: AtomicBool::new(false),
+            ended_flag,
+        },
+        receiver,
+    )
 }
 
 impl CoreHandle {
@@ -241,23 +275,140 @@ impl CoreHandle {
 
     /// Sends `cmd`, and returns the snapshot once the core has dealt with it. If the core has
     /// ended, returns the last snapshot.
-    #[allow(dead_code)] // the server asks through it
     pub fn ask(&self, cmd: Command) -> Arc<Snapshot> {
         (self.ask)(cmd)
     }
 
     pub fn latest(&self) -> Arc<Snapshot> {
-        self.latest.lock().unwrap().clone()
+        self.latest.lock().unwrap_or_else(|poison| poison.into_inner()).clone()
     }
 
     /// Returns once the endpoint and the node are stopped and the core thread has ended, or when
     /// that takes longer than the shutdown timeout.
-    pub fn shutdown(self) {
-        drop(self);
+    pub fn shutdown(&self) {
+        if !self.ended_flag.load(Ordering::SeqCst)
+            && !self.shutdown_sent.swap(true, Ordering::SeqCst)
+        {
+            self.send(Command::Shutdown);
+        }
+        let ended = self.ended.lock().unwrap_or_else(|poison| poison.into_inner());
+        if ended.recv_timeout(self.shutdown_timeout) == Err(RecvTimeoutError::Timeout) {
+            eprintln!("core: still busy after {:?}, quitting anyway", self.shutdown_timeout);
+        }
     }
 }
 
 #[cfg(test)]
+struct ScriptedState {
+    latest: Arc<Mutex<Arc<Snapshot>>>,
+    snapshots: Mutex<Option<UnboundedSender<Arc<Snapshot>>>>,
+    done: Mutex<Option<mpsc::Sender<()>>>,
+    ended: Arc<AtomicBool>,
+    commands: Mutex<Vec<Command>>,
+    react: Mutex<Box<dyn FnMut(&mut Snapshot, &Command) + Send>>,
+}
+
+#[cfg(test)]
+pub(crate) struct ScriptedCore {
+    state: Arc<ScriptedState>,
+}
+
+#[cfg(test)]
+impl ScriptedCore {
+    /// Replaces the latest snapshot as a core would when something happened without a command.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut Snapshot)) {
+        let mut next = (**self.state.latest.lock().unwrap_or_else(|e| e.into_inner())).clone();
+        change(&mut next);
+        scripted_publish(&self.state, next);
+    }
+
+    pub(crate) fn commands(&self) -> Vec<Command> {
+        self.state.commands.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Ends the core as a panic would: no `Shutdown`, and the snapshot channel closes.
+    pub(crate) fn end(&self) {
+        self.state.ended.store(true, Ordering::SeqCst);
+        *self.state.snapshots.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.state.done.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+#[cfg(test)]
+fn scripted_publish(state: &ScriptedState, next: Snapshot) -> Arc<Snapshot> {
+    let mut latest = state.latest.lock().unwrap_or_else(|e| e.into_inner());
+    if **latest == next {
+        return latest.clone();
+    }
+    let snapshot = Arc::new(next);
+    *latest = snapshot.clone();
+    let sender = state.snapshots.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    drop(latest);
+    if let Some(sender) = sender {
+        let _ = sender.unbounded_send(snapshot.clone());
+    }
+    snapshot
+}
+
+#[cfg(test)]
+fn scripted_handle(state: &ScriptedState, command: &Command) {
+    state.commands.lock().unwrap_or_else(|e| e.into_inner()).push(command.clone());
+    if matches!(command, Command::Shutdown) {
+        state.ended.store(true, Ordering::SeqCst);
+        *state.snapshots.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *state.done.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return;
+    }
+    if state.ended.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut next = (**state.latest.lock().unwrap_or_else(|e| e.into_inner())).clone();
+    (state.react.lock().unwrap_or_else(|e| e.into_inner()))(&mut next, command);
+    scripted_publish(state, next);
+}
+
+#[cfg(test)]
+fn scripted_ask(state: &ScriptedState, command: &Command) -> Arc<Snapshot> {
+    scripted_handle(state, command);
+    state.latest.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg(test)]
+impl CoreHandle {
+    /// A core that a test drives: `react` changes the snapshot for a command, and `ScriptedCore`
+    /// changes it by itself or ends it.
+    pub(crate) fn scripted(
+        initial: Snapshot,
+        react: impl FnMut(&mut Snapshot, &Command) + Send + 'static,
+    ) -> (Self, ScriptedCore, UnboundedReceiver<Arc<Snapshot>>) {
+        let latest = Arc::new(Mutex::new(Arc::new(initial)));
+        let (snapshots, receiver) = unbounded();
+        let (done_tx, done) = mpsc::channel();
+        let ended = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(ScriptedState {
+            latest: latest.clone(),
+            snapshots: Mutex::new(Some(snapshots)),
+            done: Mutex::new(Some(done_tx)),
+            ended: ended.clone(),
+            commands: Mutex::new(Vec::new()),
+            react: Mutex::new(Box::new(react)),
+        });
+        let send_state = state.clone();
+        let ask_state = state.clone();
+        let handle = Self {
+            commands: Box::new(move |command| scripted_handle(&send_state, &command)),
+            ask: Box::new(move |command| scripted_ask(&ask_state, &command)),
+            latest,
+            ended: Mutex::new(done),
+            shutdown_timeout: Duration::from_secs(1),
+            shutdown_sent: AtomicBool::new(false),
+            ended_flag: ended,
+        };
+        (handle, ScriptedCore { state }, receiver)
+    }
+}
+
+#[cfg(all(test, feature = "window"))]
 impl CoreHandle {
     /// A handle on no core: `snapshot` is the latest one, and the receiver gets what is sent.
     pub fn recording(snapshot: Snapshot) -> (Self, mpsc::Receiver<Command>) {
@@ -269,8 +420,10 @@ impl CoreHandle {
             commands,
             ask: Box::new(move |_| ask_latest.lock().unwrap().clone()),
             latest,
-            ended: mpsc::channel().1, // already disconnected
+            ended: Mutex::new(mpsc::channel().1), // already disconnected
             shutdown_timeout: Duration::ZERO,
+            shutdown_sent: AtomicBool::new(false),
+            ended_flag: Arc::new(AtomicBool::new(false)),
         };
         (core, sent)
     }
@@ -278,10 +431,7 @@ impl CoreHandle {
 
 impl Drop for CoreHandle {
     fn drop(&mut self) {
-        self.send(Command::Shutdown);
-        if self.ended.recv_timeout(self.shutdown_timeout) == Err(RecvTimeoutError::Timeout) {
-            eprintln!("core: still busy after {:?}, quitting anyway", self.shutdown_timeout);
-        }
+        self.shutdown();
     }
 }
 
@@ -369,7 +519,7 @@ impl Core {
         let first = Arc::new(Snapshot {
             first_run,
             endpoint: endpoint_state.clone(),
-            lan: lan.view(),
+            lan: lan.view(config.lan && !first_run),
             engines: engines.entries(),
             found: Vec::new(),
             adding_engine: false,
@@ -697,7 +847,7 @@ impl Core {
         Snapshot {
             first_run: self.first_run,
             endpoint: self.endpoint_state.clone(),
-            lan: self.lan.view(),
+            lan: self.lan.view(self.config.lan && !self.first_run),
             engines: self.engines.entries(),
             found: self.engines.found(),
             adding_engine: self.engines.is_adding(),

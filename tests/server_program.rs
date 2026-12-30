@@ -1,7 +1,11 @@
-//! What the server's program does without a server running.
+//! What the server's program does, and what its client does without one.
 
+use std::fs;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 fn server() -> PathBuf {
     std::env::var_os("LLM_MESH_SERVER_PROGRAM")
@@ -139,4 +143,192 @@ fn an_invitation_in_the_wrong_place_is_refused_and_not_repeated() {
         &code,
     );
     assert!(!folder.exists());
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn settings_with_config(port: u16) -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({
+        "display_name": "attic",
+        "port": port,
+        "sharing": true,
+        "port_mapping": false,
+        "overflow": false,
+        "look_for_updates": false,
+        "lan": false,
+        "engines": [],
+    });
+    fs::write(temp.path().join("config.json"), serde_json::to_vec_pretty(&config).unwrap())
+        .unwrap();
+    temp
+}
+
+fn tell(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(server())
+        .args(args)
+        .arg("--config-dir")
+        .arg(dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the server's client")
+}
+
+fn wait_ready(dir: &Path, port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let out = tell(dir, &["status"]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        if out.status.code() == Some(0)
+            && text.contains("Server     attic, version")
+            && text.contains(&format!("http://127.0.0.1:{port}/v1"))
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the server did not become ready: {out:?}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+struct ServerProcess {
+    child: Child,
+}
+
+impl ServerProcess {
+    fn start(dir: &Path) -> Self {
+        let child = Command::new(server())
+            .args(["run", "--config-dir"])
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start the server");
+        Self { child }
+    }
+
+    fn wait_exit(&mut self, within: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + within;
+        loop {
+            if let Some(status) = self.child.try_wait().expect("wait for the server") {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn the_real_server_answers_commands_and_stops() {
+    let first = free_port();
+    let temp = settings_with_config(first);
+    let dir = temp.path();
+    let mut server_process = ServerProcess::start(dir);
+    wait_ready(dir, first);
+
+    let status = tell(dir, &["status"]);
+    assert_eq!(status.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&status.stdout);
+    assert!(text.contains(&format!("Server     attic, version {}", env!("CARGO_PKG_VERSION"))));
+    assert!(text.contains(&format!("Endpoint   http://127.0.0.1:{first}/v1")));
+
+    let named = tell(dir, &["set", "name", "garret"]);
+    assert_eq!(named.status.code(), Some(0), "{named:?}");
+    let status = tell(dir, &["status"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Server     garret, version"));
+
+    let second = free_port();
+    let moved = tell(dir, &["set", "port", &second.to_string()]);
+    assert_eq!(moved.status.code(), Some(0), "{moved:?}");
+    let status = tell(dir, &["status"]);
+    assert!(
+        String::from_utf8_lossy(&status.stdout)
+            .contains(&format!("Endpoint   http://127.0.0.1:{second}/v1"))
+    );
+
+    let lan = tell(dir, &["lan", "on"]);
+    assert_eq!(lan.status.code(), Some(0), "{lan:?}");
+    let text = String::from_utf8_lossy(&lan.stdout);
+    assert!(
+        text.contains("http://")
+            || text.contains("This computer's address on the LAN is not known now;"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("The computer's firewall may have to let port {second} in.")));
+    let key = text
+        .lines()
+        .find(|line| line.starts_with("sk-"))
+        .expect("the key in `lan on`")
+        .to_owned();
+    let shown = tell(dir, &["lan", "key"]);
+    assert_eq!(shown.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&shown.stdout).trim(), key);
+
+    let again = Command::new(server())
+        .args(["run", "--config-dir"])
+        .arg(dir)
+        .stdin(Stdio::null())
+        .output()
+        .expect("start a second server");
+    assert_eq!(again.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert!(stderr.contains("The server is using these settings."), "{stderr}");
+
+    let mut piped = Command::new(server())
+        .args(["status", "--config-dir"])
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the status client");
+    drop(piped.stdout.take());
+    assert_eq!(piped.wait().unwrap().code(), Some(0));
+
+    let still = tell(dir, &["status"]);
+    assert_eq!(still.status.code(), Some(0));
+
+    let stopped = tell(dir, &["stop"]);
+    assert_eq!(stopped.status.code(), Some(0), "{stopped:?}");
+    let exit = server_process.wait_exit(Duration::from_secs(20));
+    assert_eq!(exit.and_then(|status| status.code()), Some(0));
+}
+
+#[test]
+fn a_client_without_a_server_says_so_with_code_3() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = tell(temp.path(), &["status"]);
+    assert_eq!(out.status.code(), Some(3));
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("No server runs with the settings in"), "{err}");
+    assert!(err.contains(&temp.path().display().to_string()), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_real_server_stops_on_sigterm() {
+    let port = free_port();
+    let temp = settings_with_config(port);
+    let dir = temp.path();
+    let mut server_process = ServerProcess::start(dir);
+    wait_ready(dir, port);
+    let pid = server_process.child.id() as i32;
+    // SAFETY: `pid` is this test's own child, which is still running.
+    let sent = unsafe { libc::kill(pid, libc::SIGTERM) };
+    assert_eq!(sent, 0);
+    let exit = server_process.wait_exit(Duration::from_secs(20));
+    assert_eq!(exit.and_then(|status| status.code()), Some(0));
 }

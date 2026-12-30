@@ -20,6 +20,7 @@ pub type FetchId = u64;
 
 /// What the update thread tells the core.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum UpdateNews {
     Checked(Result<Option<Release>, CouldNotAsk>),
     Progress { fetch: FetchId, percent: u8 },
@@ -47,6 +48,7 @@ pub trait UpdateControl: Send + Sync {
 }
 
 /// Starts the update thread. A `.new` left from before is removed.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn start(place: Place, news: UpdateSink) -> io::Result<impl UpdateControl> {
     work::start(place, news)
 }
@@ -61,6 +63,7 @@ pub(crate) fn log(message: fmt::Arguments<'_>) {
 
 /// Why an update did not happen.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub enum UpdateProblem {
     NoConnection,
     BadDownload,
