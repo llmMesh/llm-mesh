@@ -29,13 +29,20 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [x] The app with a window takes the settings of older versions over from the per-user folder by itself on its first
       start, with `MOVED.txt` left in the old folder. Seen on Ubuntu 26.10 and Windows 10 (2026-12-31), over the published
       0.4.0 with a network: with 0.4.0 still open, and with two starts at once.
-- [ ] Never seen: the same after the *Update* button of 0.4.0.
+- [x] The same after the *Update* button of 0.4.0: seen on the owner's Windows 10 (2026-12-31), settings identical and the network kept.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
 
 ## Scan of pull requests for secrets
 
 - [x] The workflow `secrets.yml` runs gitleaks on each commit of every pull request, documentation included.
-- [ ] The owner, once, if it must block a merge: make the check `gitleaks` required for `main`.
+- [x] The check `gitleaks` is required for `main` (2026-12-31).
+
+## Machines behind a VPN
+
+- [x] Two Linux machines behind two Mullvad servers and a Windows PC on the home line, with 0.5.0, server and app (2026-12-31): all
+      three pairs direct within 8 s, all requests answered: `reports/Mullvad three-machine checks.md`.
+- [ ] Not tried: two machines behind the same VPN server, a VPN that drops or changes its server while the app runs, Mullvad's own
+      app, a NAT that changes ports, a line without UDP.
 
 ## Done — UI remake design
 
