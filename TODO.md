@@ -32,6 +32,11 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [ ] Never seen: the same after the *Update* button of 0.4.0.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
 
+## Scan of pull requests for secrets
+
+- [x] The workflow `secrets.yml` runs gitleaks on each commit of every pull request, documentation included.
+- [ ] The owner, once, if it must block a merge: make the check `gitleaks` required for `main`.
+
 ## Done — UI remake design
 
 - [x] Settle the visual style: sidebar dashboard, Paper.
