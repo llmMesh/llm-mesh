@@ -287,7 +287,7 @@ To update or go back by hand, stop the server, download the release you want, re
 
 ## Where things are
 
-The settings folder is `config` beside the program's real place (links followed), unless `--config-dir PATH` or `LLM_MESH_CONFIG_DIR` names another. The app with a window keeps its settings there too: unpacked in one folder, the app and the server share `config`. On Linux a folder the server makes has mode 0700. On Windows a folder the server makes is closed to the computer's other accounts: only its user, administrators and SYSTEM get in; a folder that is already there is left as it is. A settings file that is there but cannot be read, or is damaged, stops the start with code 1 and its name; it is not touched.
+The settings folder is `config` beside the program's real place (links followed), unless `--config-dir PATH` or `LLM_MESH_CONFIG_DIR` names another. The app with a window keeps its settings there too: unpacked in one folder, the app and the server share `config`. Only the app with a window takes over the settings of an older version from the per-user folder when it first starts; the server does not. On Linux a folder the server makes has mode 0700. On Windows a folder the server makes is closed to the computer's other accounts: only its user, administrators and SYSTEM get in; a folder that is already there is left as it is. A settings file that is there but cannot be read, or is damaged, stops the start with code 1 and its name; it is not touched.
 
 | File | Holds |
 | --- | --- |

@@ -26,7 +26,7 @@ If that folder cannot be made, kept private or written to, the app uses the per-
 
 To keep the settings somewhere else, start the app with `--config-dir PATH`, or set `LLM_MESH_CONFIG_DIR` to the folder. A chosen folder that cannot be used stops the app with the reason; it is never replaced by another.
 
-The old per-user folder is not read any more when the app uses `config` beside the program. To keep the settings from an older version, close the app and copy the content of the old folder into `config`.
+Up to 0.4.0 the app kept its settings in the per-user folder. A newer version that finds no settings in `config` copies them from there by itself. The old files stay as they are, with a note `MOVED.txt` beside them, and you can delete them. With that note there, no other copy of the app takes them again: two copies must not be the same machine. If an older version is still running, or the copying fails, the app goes on with the per-user folder and tries again at the next start. With `--config-dir` or `LLM_MESH_CONFIG_DIR` nothing is copied.
 
 Keep the folder private. It holds your network codes, engine keys and what makes your machine yours. Don't share it, or the app together with it.
 

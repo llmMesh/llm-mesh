@@ -22,7 +22,7 @@ mod way;
 pub mod wire;
 
 pub use code::{InviteCode, InviteError};
-pub use identity::{Identity, IdentityError, IdentityOrigin};
+pub use identity::{Identity, IdentityError, IdentityOrigin, IDENTITY_FILE};
 pub use kept::{Kept, News};
 pub use keys::{NetworkId, NetworkIdError};
 pub use libp2p::{Multiaddr, PeerId};

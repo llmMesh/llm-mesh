@@ -12,7 +12,8 @@ use libp2p::identity::{KeyType, Keypair};
 
 use crate::private_file::{NotWritten, temporary, write_beside, write_new};
 
-const FILE: &str = "identity.key";
+/// The name of the identity file in the settings folder.
+pub const IDENTITY_FILE: &str = "identity.key";
 const BAD_FILE: &str = "identity.key.bad";
 /// How long a file without a usable key may be one that another start of this program is just
 /// writing. The key goes in with a single write.
@@ -60,7 +61,7 @@ impl Identity {
         dir: &Path,
         read: impl Fn(&Path) -> io::Result<Vec<u8>>,
     ) -> Result<(Self, IdentityOrigin), IdentityError> {
-        let file = dir.join(FILE);
+        let file = dir.join(IDENTITY_FILE);
         // When the file was first there without a key that can be used. Not the start of the call: a
         // slow disk can hold that up for longer than another start takes to write the file.
         let mut since: Option<Instant> = None;
@@ -111,7 +112,7 @@ impl Identity {
 
     /// Makes an identity and its file. `None` if the file is there: someone else was first.
     fn create(dir: &Path) -> Result<Option<Self>, IdentityError> {
-        let file = dir.join(FILE);
+        let file = dir.join(IDENTITY_FILE);
         let identity = Self {
             keypair: Keypair::generate_ed25519(),
         };
@@ -128,7 +129,7 @@ impl Identity {
     /// Makes an identity and puts it in the place of a file that holds none. That one is renamed
     /// first, but only once the new key is safely written beside it.
     fn replace(dir: &Path) -> Result<Self, IdentityError> {
-        let file = dir.join(FILE);
+        let file = dir.join(IDENTITY_FILE);
         let identity = Self {
             keypair: Keypair::generate_ed25519(),
         };

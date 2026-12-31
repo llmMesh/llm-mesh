@@ -5,10 +5,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use mesh_net::{write_private_file, IDENTITY_FILE};
+
 use crate::app_name;
 use crate::config::Config;
 use crate::core::SavedKey;
 use crate::engines::Keys;
+use crate::instance::{self, Holder};
 use crate::network::file::NetworksFile;
 use crate::network::friends::FriendsFile;
 use crate::network::names_file::NamesFile;
@@ -24,6 +27,9 @@ Keep this folder private.
 It holds your network codes, engine keys and this machine's identity.
 Don't share this folder, or the app together with it.
 ";
+/// The note left in the old per-user folder after its settings were taken over.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub const MOVED_FILE: &str = "MOVED.txt";
 
 /// The sentence for `--config-dir` given twice.
 pub const CONFIG_DIR_TWICE: &str = "--config-dir is given more than once.";
@@ -133,13 +139,25 @@ pub struct WindowFolder {
 
 /// Finds and prepares the settings folder of the app with a window. A chosen folder is prepared
 /// or refused; the folder beside the program falls back to `per_user`. A folder beside the
-/// program that the app makes gets `KEEP PRIVATE.txt`.
+/// program that the app makes gets `KEEP PRIVATE.txt`, and when it has none of the settings yet
+/// it takes over those of an older version from the per-user folder.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub fn for_window(
     asked: Option<PathBuf>,
     variable: Option<OsString>,
     program: &Path,
     per_user: impl FnOnce() -> PathBuf,
+) -> Result<WindowFolder, String> {
+    for_window_with(asked, variable, program, per_user, write_private_file)
+}
+
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn for_window_with(
+    asked: Option<PathBuf>,
+    variable: Option<OsString>,
+    program: &Path,
+    per_user: impl FnOnce() -> PathBuf,
+    write: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<WindowFolder, String> {
     let chosen = locate(asked, variable, program);
     let beside = chosen.is_beside();
@@ -157,13 +175,138 @@ pub fn for_window(
                 if made {
                     write_keep_private(&dir);
                 }
-                Ok(WindowFolder { dir, fallback: None, option })
+                if has_settings(&dir) {
+                    return Ok(WindowFolder { dir, fallback: None, option });
+                }
+                let old = per_user();
+                take_old_settings(dir, old, option, write)
             }
             Err(why) => Ok(WindowFolder { dir: per_user(), fallback: Some(why), option }),
         }
     } else {
         prepare(&dir)?;
         Ok(WindowFolder { dir, fallback: None, option })
+    }
+}
+
+/// The files that make a folder one of settings: the settings files and the identity.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn settings_files() -> impl Iterator<Item = &'static str> {
+    SETTINGS_FILES.into_iter().chain(std::iter::once(IDENTITY_FILE))
+}
+
+/// Whether `dir` has any of the files that make it a folder of settings.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn has_settings(dir: &Path) -> bool {
+    settings_files().any(|name| dir.join(name).exists())
+}
+
+/// Takes the settings of an older version from `old` into `dir`, which has none yet, unless `old`
+/// is in use by a window, belongs to a server, or has `MOVED.txt`. A failure leaves `dir` as it
+/// was and uses `old` with the reason.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn take_old_settings(
+    dir: PathBuf,
+    old: PathBuf,
+    option: Option<PathBuf>,
+    write: impl Fn(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<WindowFolder, String> {
+    let is_to_be_taken =
+        || !has_settings(&dir) && has_settings(&old) && !old.join(MOVED_FILE).exists();
+    if !is_to_be_taken() {
+        return Ok(WindowFolder { dir, fallback: None, option });
+    }
+    // Two starts at once, as after an impatient second double-click: one of them takes the settings
+    // over. The other must not run with the old folder meanwhile, for both would have one identity.
+    // It goes on with this folder, and waits there for the lock like any second copy.
+    let _ours = match instance::take_for_copy(&dir) {
+        instance::Copying::Free(lock) => Some(lock),
+        instance::Copying::Held(_) => {
+            return Ok(WindowFolder { dir, fallback: None, option });
+        }
+        instance::Copying::Unlocked => None,
+    };
+    // The other one may have been done just before.
+    if !is_to_be_taken() {
+        return Ok(WindowFolder { dir, fallback: None, option });
+    }
+    let _theirs = match instance::take_for_copy(&old) {
+        instance::Copying::Free(lock) => Some(lock),
+        instance::Copying::Held(Some(Holder::Server)) => {
+            return Ok(WindowFolder { dir, fallback: None, option });
+        }
+        instance::Copying::Held(_) => {
+            let reason = format!(
+                "The settings in {} are in use by another copy of the app. Close it and start again.",
+                old.display()
+            );
+            return Ok(WindowFolder { dir: old, fallback: Some(reason), option });
+        }
+        instance::Copying::Unlocked => None,
+    };
+    let mut contents = Vec::new();
+    for name in settings_files() {
+        let path = old.join(name);
+        match fs::read(&path) {
+            Ok(bytes) => contents.push((name, bytes)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                let reason = cannot_take(&old, &path, &error);
+                return Ok(WindowFolder { dir: old, fallback: Some(reason), option });
+            }
+        }
+    }
+    if contents.is_empty() {
+        return Ok(WindowFolder { dir, fallback: None, option });
+    }
+    let mut written = Vec::new();
+    for (name, bytes) in &contents {
+        let path = dir.join(name);
+        if let Err(error) = write(&path, bytes) {
+            let _ = fs::remove_file(&path);
+            for path in &written {
+                let _ = fs::remove_file(path);
+            }
+            let reason = cannot_take(&old, &path, &error);
+            return Ok(WindowFolder { dir: old, fallback: Some(reason), option });
+        }
+        written.push(path);
+    }
+    write_moved(&old, &dir);
+    eprintln!(
+        "settings: took over the settings from {} into {}",
+        old.display(),
+        dir.display()
+    );
+    Ok(WindowFolder { dir, fallback: None, option })
+}
+
+/// The reason for using the old settings folder when they could not be taken over.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn cannot_take(old: &Path, file: &Path, why: impl std::fmt::Display) -> String {
+    format!(
+        "The settings in {} could not be taken over: {}: {why}. They were left as they are.",
+        old.display(),
+        file.display()
+    )
+}
+
+/// Writes the note into the old folder that says the settings are kept beside the program now. A
+/// failure is only logged.
+///
+/// The note keeps a second copy of the app, in another folder, from taking the same `identity.key`
+/// from the old folder: two copies with one identity push each other out.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+fn write_moved(old: &Path, beside: &Path) {
+    let path = old.join(MOVED_FILE);
+    let text = format!(
+        "The app now keeps its settings beside the program, in {}.\n\
+         The files here are the old ones and are not read any more. They can be deleted.\n\
+         They hold your network codes: keep this folder private.\n",
+        beside.display()
+    );
+    if let Err(error) = fs::write(&path, text) {
+        eprintln!("settings: cannot write {}: {error}", path.display());
     }
 }
 
@@ -346,14 +489,19 @@ fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::ffi::OsString;
     use std::fs;
+    use std::io;
+    use std::time::Duration;
 
     use tempfile::tempdir;
 
     use super::*;
     use crate::config::Config;
     use crate::engines::Keys;
+    use crate::file_lock::FileLock;
+    use crate::instance::{self, Start};
     use crate::network::file::NetworksFile;
     use crate::network::friends::FriendsFile;
     use crate::network::names_file::NamesFile;
@@ -777,6 +925,372 @@ mod tests {
         .expect_err("a chosen variable that is a file was accepted");
         assert!(!fell_back);
         assert!(error.contains("it is not a folder"), "{error}");
+    }
+
+    fn bytes_for(name: &str) -> Vec<u8> {
+        if name == IDENTITY_FILE { b"identity key".to_vec() } else { valid(name) }
+    }
+
+    fn program_in(temp: &tempfile::TempDir, folder: &str) -> (PathBuf, PathBuf) {
+        let bin = temp.path().join(folder).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("llm_mesh");
+        fs::write(&program, "").unwrap();
+        let beside = without_verbatim(fs::canonicalize(&bin).unwrap()).join("config");
+        (program, beside)
+    }
+
+    #[test]
+    fn the_old_settings_are_taken_over_byte_for_byte_and_left_as_they_were() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        let original: Vec<_> = settings_files().map(|name| (name, bytes_for(name))).collect();
+        for (name, bytes) in &original {
+            fs::write(old.join(name), bytes).unwrap();
+        }
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        assert_eq!(folder.option, None);
+        for (name, expected) in &original {
+            assert_eq!(&fs::read(beside.join(name)).unwrap(), expected, "{name}");
+            assert_eq!(&fs::read(old.join(name)).unwrap(), expected, "{name}");
+        }
+        let moved = fs::read_to_string(old.join(MOVED_FILE)).unwrap();
+        assert!(moved.contains(&beside.display().to_string()), "{moved}");
+        assert!(moved.to_lowercase().contains("delete"), "{moved}");
+        assert!(moved.to_lowercase().contains("private"), "{moved}");
+        assert!(moved.to_lowercase().contains("network"), "{moved}");
+    }
+
+    #[test]
+    fn damaged_settings_are_taken_over_as_they_are() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for (name, bytes) in [
+            ("config.json", b"{ not json".as_slice()),
+            ("networks.json", b"\x00\xff damaged".as_slice()),
+            (IDENTITY_FILE, b"not a key".as_slice()),
+        ] {
+            fs::write(old.join(name), bytes).unwrap();
+        }
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        for (name, bytes) in [
+            ("config.json", b"{ not json".as_slice()),
+            ("networks.json", b"\x00\xff damaged".as_slice()),
+            (IDENTITY_FILE, b"not a key".as_slice()),
+        ] {
+            assert_eq!(fs::read(beside.join(name)).unwrap(), bytes, "{name}");
+            assert_eq!(fs::read(old.join(name)).unwrap(), bytes, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_settings_are_taken_over() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        let others = [
+            "config.json.bad",
+            "identity.key.bad",
+            "app.lock",
+            "app.pid",
+            "network.lock",
+            "control.sock",
+            "server.log",
+            "notes.txt",
+        ];
+        for name in others {
+            fs::write(old.join(name), b"not settings").unwrap();
+        }
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        for name in ["config.json", IDENTITY_FILE] {
+            assert_eq!(fs::read(beside.join(name)).unwrap(), bytes_for(name), "{name}");
+        }
+        for name in others {
+            // The start makes a lock file of its own there.
+            let there = fs::read(beside.join(name)).unwrap_or_default();
+            assert_ne!(there, b"not settings", "{name} was taken over");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_taken_settings_are_private_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            let path = old.join(name);
+            fs::write(&path, bytes_for(name)).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        for_window(None, None, &program, || old.clone()).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            let mode = fs::metadata(beside.join(name)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_old_settings_are_not_taken_over_with_the_option_or_the_variable() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        let option = temp.path().join("option");
+        let folder = for_window(Some(option.clone()), None, &program, || -> PathBuf {
+            panic!("the per-user folder was asked for with --config-dir")
+        })
+        .unwrap();
+        assert_eq!(folder.dir, option);
+        assert_eq!(folder.fallback, None);
+        assert!(!old.join(MOVED_FILE).exists());
+        assert_eq!(fs::read(old.join(IDENTITY_FILE)).unwrap(), bytes_for(IDENTITY_FILE));
+        assert!(!beside.exists());
+
+        let variable = temp.path().join("variable");
+        let folder = for_window(None, Some(variable.clone().into()), &program, || -> PathBuf {
+            panic!("the per-user folder was asked for with LLM_MESH_CONFIG_DIR")
+        })
+        .unwrap();
+        assert_eq!(folder.dir, variable);
+        assert_eq!(folder.fallback, None);
+        assert!(!old.join(MOVED_FILE).exists());
+        assert_eq!(fs::read(old.join(IDENTITY_FILE)).unwrap(), bytes_for(IDENTITY_FILE));
+        assert!(!beside.exists());
+    }
+
+    #[test]
+    fn the_settings_are_not_taken_over_when_beside_has_any_of_them() {
+        for name in settings_files() {
+            let temp = tempdir().unwrap();
+            let (program, beside) = program_in(&temp, "one");
+            let old = temp.path().join("per-user");
+            fs::create_dir(&old).unwrap();
+            for other in settings_files() {
+                fs::write(old.join(other), bytes_for(other)).unwrap();
+            }
+            fs::create_dir_all(&beside).unwrap();
+            let mine = b"mine";
+            fs::write(beside.join(name), mine).unwrap();
+            let folder = for_window(None, None, &program, || old.clone()).unwrap();
+            assert_eq!(folder.dir, beside, "{name}");
+            assert_eq!(folder.fallback, None, "{name}");
+            assert_eq!(fs::read(beside.join(name)).unwrap(), mine, "{name}");
+            for other in settings_files() {
+                if other != name {
+                    assert!(!beside.join(other).exists(), "{name}: {other} was taken over");
+                }
+            }
+            assert!(!old.join(MOVED_FILE).exists(), "{name}");
+            assert!(!old.join("app.lock").exists(), "{name}: lock file was made");
+        }
+    }
+
+    #[test]
+    fn an_empty_folder_beside_counts_as_new() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        fs::create_dir_all(&beside).unwrap();
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        for name in ["config.json", IDENTITY_FILE] {
+            assert_eq!(fs::read(beside.join(name)).unwrap(), bytes_for(name), "{name}");
+        }
+        assert!(!beside.join(KEEP_PRIVATE_FILE).exists(), "an existing folder got a note");
+        assert!(old.join(MOVED_FILE).exists());
+    }
+
+    #[test]
+    fn nothing_old_leaves_no_note_and_no_lock_file() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        assert!(!old.exists(), "the per-user folder was made");
+
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "two");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        assert!(!old.join(MOVED_FILE).exists());
+        assert!(!old.join("app.lock").exists());
+        assert_eq!(fs::read_dir(&old).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_second_copy_after_moved_starts_anew() {
+        let temp = tempdir().unwrap();
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        let (program, beside) = program_in(&temp, "one");
+        for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(fs::read(beside.join(IDENTITY_FILE)).unwrap(), bytes_for(IDENTITY_FILE));
+        assert!(old.join(MOVED_FILE).exists());
+        fs::remove_file(old.join("app.lock")).ok();
+
+        let (other_program, other_beside) = program_in(&temp, "two");
+        let folder = for_window(None, None, &other_program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, other_beside);
+        assert_eq!(folder.fallback, None);
+        for name in ["config.json", IDENTITY_FILE] {
+            assert!(!other_beside.join(name).exists(), "{name} was taken over twice");
+        }
+        assert!(!old.join("app.lock").exists(), "the old folder was locked again");
+    }
+
+    #[test]
+    fn an_old_folder_locked_by_a_window_stays_the_one_in_use() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        fs::create_dir_all(&beside).unwrap();
+        let held = match instance::start(&old, |_| false, Duration::ZERO) {
+            Start::First(Some(instance)) => instance,
+            _ => panic!("the old folder could not be locked by a window"),
+        };
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, old);
+        let reason = folder.fallback.expect("no reason for using the old folder");
+        assert!(reason.contains(&old.display().to_string()), "{reason}");
+        assert!(reason.contains("in use"), "{reason}");
+        assert!(!has_settings(&beside), "something was written beside");
+        assert!(!old.join(MOVED_FILE).exists());
+        drop(held);
+    }
+
+    #[test]
+    fn an_old_folder_locked_without_an_id_stays_the_one_in_use() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        fs::create_dir_all(&beside).unwrap();
+        let _lock = FileLock::take(&old.join("app.lock")).unwrap();
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, old);
+        assert!(folder.fallback.is_some());
+        assert!(!has_settings(&beside), "something was written beside");
+        assert!(!old.join(MOVED_FILE).exists());
+    }
+
+    #[test]
+    fn an_old_folder_locked_by_a_server_starts_beside_it() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        let _server = instance::start_server(&old, Duration::ZERO).unwrap();
+        let folder = for_window(None, None, &program, || old.clone()).unwrap();
+        assert_eq!(folder.dir, beside);
+        assert_eq!(folder.fallback, None);
+        for name in ["config.json", IDENTITY_FILE] {
+            assert!(!beside.join(name).exists(), "{name} was taken over");
+            assert_eq!(fs::read(old.join(name)).unwrap(), bytes_for(name), "{name}");
+        }
+        assert!(!old.join(MOVED_FILE).exists());
+    }
+
+    #[test]
+    fn of_two_starts_at_once_neither_runs_with_the_old_folder() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in settings_files() {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        // The second one starts at each moment at which the first one writes.
+        let seconds = Cell::new(0);
+        let writer = |path: &Path, bytes: &[u8]| -> io::Result<()> {
+            let second = for_window(None, None, &program, || old.clone()).unwrap();
+            assert_eq!((second.dir, second.fallback), (beside.clone(), None));
+            assert!(FileLock::take(&beside.join("app.lock")).is_err(), "the second one waits");
+            seconds.set(seconds.get() + 1);
+            write_private_file(path, bytes)
+        };
+        let first = for_window_with(None, None, &program, || old.clone(), writer).unwrap();
+        assert_eq!((first.dir, first.fallback), (beside.clone(), None));
+        assert_eq!(seconds.get(), settings_files().count());
+        for name in settings_files() {
+            let (new, before) = (fs::read(beside.join(name)), fs::read(old.join(name)));
+            assert_eq!(new.unwrap(), before.unwrap(), "{name}");
+        }
+        FileLock::take(&beside.join("app.lock")).ok().expect("free for whoever runs");
+    }
+
+    #[test]
+    fn a_failure_in_the_middle_leaves_nothing_beside() {
+        let temp = tempdir().unwrap();
+        let (program, beside) = program_in(&temp, "one");
+        let old = temp.path().join("per-user");
+        fs::create_dir(&old).unwrap();
+        for name in ["config.json", "networks.json", IDENTITY_FILE] {
+            fs::write(old.join(name), bytes_for(name)).unwrap();
+        }
+        fs::create_dir_all(&beside).unwrap();
+        let writes = Cell::new(0);
+        let writer = |path: &Path, bytes: &[u8]| -> io::Result<()> {
+            writes.set(writes.get() + 1);
+            if writes.get() == 2 {
+                return Err(io::Error::new(io::ErrorKind::Other, "the disk is full"));
+            }
+            write_private_file(path, bytes)
+        };
+        let folder = for_window_with(None, None, &program, || old.clone(), writer).unwrap();
+        assert_eq!(folder.dir, old);
+        let reason = folder.fallback.expect("no reason for using the old folder");
+        assert!(reason.contains("could not be taken over"), "{reason}");
+        assert!(reason.contains("the disk is full"), "{reason}");
+        assert!(!has_settings(&beside), "something was left beside");
+        assert!(!old.join(MOVED_FILE).exists());
+        for name in ["config.json", "networks.json", IDENTITY_FILE] {
+            assert_eq!(fs::read(old.join(name)).unwrap(), bytes_for(name), "{name}");
+        }
+        assert_eq!(writes.get(), 2);
     }
 
     #[test]

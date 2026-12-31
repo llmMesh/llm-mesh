@@ -105,6 +105,40 @@ pub fn holder(dir: &Path) -> Option<Holder> {
     }
 }
 
+/// The lock on a settings folder, held while its settings are copied out of it.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub struct CopyLock {
+    _lock: FileLock,
+}
+
+/// What taking the lock of a settings folder for copying its settings out found.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub enum Copying {
+    /// No copy has the folder. Hold this while copying.
+    Free(CopyLock),
+    /// Another copy has the folder; which kind, when it can be told.
+    Held(Option<Holder>),
+    /// The lock file cannot be opened. Copy without it.
+    Unlocked,
+}
+
+/// Takes the lock of the settings folder `dir` for copying its settings out, holding it as long
+/// as the result is. Makes the lock file when it is missing.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub fn take_for_copy(dir: &Path) -> Copying {
+    let lock_path = dir.join(LOCK_FILE);
+    match FileLock::take(&lock_path) {
+        Ok(lock) => Copying::Free(CopyLock { _lock: lock }),
+        Err(TryLockError::WouldBlock) => {
+            Copying::Held(read_id(&dir.join(ID_FILE)).map(|(_, holder)| holder))
+        }
+        Err(TryLockError::Error(error)) => {
+            eprintln!("instance: cannot use {}: {error}", lock_path.display());
+            Copying::Unlocked
+        }
+    }
+}
+
 /// Takes the settings folder for a server, waiting up to `wait` for another copy to close.
 /// On the holder that is there when it gives up.
 pub fn start_server(dir: &Path, wait: Duration) -> Result<Instance, Holder> {
