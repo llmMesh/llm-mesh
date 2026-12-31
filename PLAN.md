@@ -14,7 +14,7 @@ what was built; the audit table below is the baseline.
   dashboard: Network, Engines, Activity, Settings. No stencil migration.
 - **Peer link carries LLM requests only**, over libp2p streams (already encrypted and
   peer-authenticated). No virtual LAN, no network adapter, no driver, no admin prompt.
-  `src/tunnel.rs` stays parked behind the `Tunnel` trait for a possible later LAN mode.
+  The parked tunnel code was removed on 2026-12-31; the git history keeps it.
 - **No accounts.** There is no server, so no login/signup: first run asks for a display
   name and creates a keypair stored on this machine.
 - **Local first.** The dashboard is built on real local state before any networking.
@@ -40,8 +40,7 @@ what was built; the audit table below is the baseline.
 2026-12-24, M9 on 2026-12-27, M10 on 2026-12-28)
 
 `cargo check` passes with no warnings; modules waiting for a later milestone carry an
-explicit dead-code allowance in `main.rs` (`daemon` and `tunnel` are parked with no
-milestone; the others name the one that revives them). 1,377 tests pass (911 app,
+explicit dead-code allowance that says what will use them. 1,377 tests pass (911 app,
 407 `mesh-net`, 59 `mesh-probe`). That is Windows. The
 app was also built, tested and used on Ubuntu 26.10 (`reports/Linux window checks.md`); `mesh-net` also runs on Android.
 
@@ -57,7 +56,6 @@ app was also built, tested and used on Ubuntu 26.10 (`reports/Linux window check
 | `network/` | The networks file (`networks.json`: names, codes and which one is shown; 0600 on Unix), the friends met before (`friends.json`: ids, addresses and times, no code and no name), reading a pasted invitation, and the node's life: a thread of its own starts the node with the first network, has it join and leave, links it to the proxy and stops it with the last. A lock on `network.lock` keeps two copies of the app from using one identity. | Run with two copies of the app on one PC, not yet with two PCs. |
 | `crates/mesh-net/` | The network layer, a library with no UI (M4; in the app since M5). An invite code is the network. A node keeps one identity, joins the public IPFS DHT as a client, holds two of the public relays, announces itself under a key made from the code with its addresses encrypted (`seal`), looks the others up with messages of its own (`node/dht`), tries friends it remembers first, and has each prove that it holds the code without sending it. Then it goes direct: on the LAN, by hole punch, or through a port the router opens. It closes connections it does not need. Status comes as snapshots. Replaces `identity.rs`, `node.rs` and `presence.rs`. | Depends on strangers' DHT servers and relays. Meant for about ten members a network. A pair that cannot connect directly is reported, not relayed. Whoever runs the servers next to a network's key can hide two members from each other until they have met once. What is left: `TODO.md`, "Known limits after M10". |
 | `crates/mesh-probe/` | A command-line runner for `mesh-net`, for checks between machines. Builds for Android too (`tools/android-build.sh`); `tools/phone-check.sh` runs it on this machine and a phone at once. `ask` and `answer` stand in for either side of a request between machines, so the phone can meet the app. Never shipped. | — |
-| `tunnel.rs` / `daemon.rs` | Creates boringtun sessions. | No packet is ever encrypted or sent through them. The "tunnel" test sends plain UDP on loopback. An ed25519 key is passed where x25519 is expected. Parked. |
 | `update/` | No UI: which release counts (a newer tag `v` with three numbers, and an asset with the right name, SHA-256 and size), asking GitHub (`api.github.com`, 1 MB, 30 s, `User-Agent` `llm-mesh`, no other telling header) and downloading over HTTPS, checking the zip's size and SHA-256 and reading only `llm_mesh.exe` and `licenses.txt`, writing `.new`, the self-check, swapping with a hard link and renames, waiting for the new program's word and going back. The command line and the release file names are a contract with older versions. Offered on Windows x64 only. | Never seen: a disk without hard links, a proxy. Limits: `TODO.md`, "Known limits after M11". |
 | `server/`, `bin/llm-mesh-server.rs` | The second program, without the feature `window` (M12): its command line, the settings folder beside the program and its rights, the way in for commands (a socket on Linux, a named pipe on Windows), the texts it prints, an orderly stop, the update at the start with counting and going back, and the Windows service. `core/lan.rs` holds the LAN switch and key. | Never seen: the service starting with Windows, and a shutdown of Windows during an answer (`reports/Server checks.md`). |
 | `main.rs` | Resolves the settings folder beside the program, or one chosen by `--config-dir` or `LLM_MESH_CONFIG_DIR`, with the per-user folder as fallback, and takes over the settings of older versions from the per-user folder on the first start beside the program. Lets one copy at a time run for a settings folder (`instance.rs`): a second one shows the first one's window. Wires config, proxy, core and UI together. | Release builds have no console window, so everything written to stderr is invisible there; debug builds keep theirs. The Linux code for the local time has never been compiled. |
@@ -330,8 +328,8 @@ Each milestone ends with a check that must be run, not assumed. Commit when it p
       22.04 and newer) was made and tried on 22.04 and 26.10; the workflows that make it have not run on GitHub, and
       nothing is released. What is left: `TODO.md`, "Linux checkpoint".
 
-Later, not scheduled: virtual-LAN mode (wintun + boringtun behind `Tunnel`), relaying
-through a member peer with bandwidth accounting, invite rotation and revocation.
+Later, not scheduled: relaying through a member peer with bandwidth accounting, invite
+rotation and revocation.
 
 ## Risks and open questions
 
