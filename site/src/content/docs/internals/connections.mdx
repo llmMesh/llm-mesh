@@ -1,0 +1,58 @@
+---
+title: How machines connect
+description: How two computers find each other, get through their routers, and talk directly.
+---
+
+import Rendezvous from '../../../components/Rendezvous.astro';
+import Links from '../../../components/Links.astro';
+
+Two computers in the same network first have to **find** each other, then make a **link** that needs nobody in between. No server of ours takes part in either.
+
+## Finding each other
+
+<Rendezvous />
+
+A network's code is a random secret. Several keys are made from it, each for one purpose, and none reveals another. Both computers have the code, so both get the same keys.
+
+1. **Leave a note.** One key says *where* to meet in the DHT, the address book that the computers of the public IPFS network keep together. Each machine leaves a note there with its addresses, encrypted with a second key.
+2. **Look there.** Each machine also looks for the notes of the others. Notes that don't open with the key are ignored, so made-up machines are never contacted.
+3. **Connect and prove.** The two machines connect, directly or at first through a relay (see below), and each proves that it knows the secret, without sending it. A stranger gets a plain *no*, and isn't told which network was meant.
+
+The drawing shows one note, but every machine does all of this.
+
+**An invitation is a shortcut.** Besides the code it usually holds the addresses of whoever sent it, so a first meeting often doesn't need the DHT. Machines that have met remember each other's addresses and call directly the next time.
+
+## Making the link
+
+<Links />
+
+Most home routers block calls from outside. There are two ways to a link all the same.
+
+**A direct link** works when at least one side can be called:
+
+- both are on the same home network;
+- the router opened a port, because the app asked it to or because you did;
+- one side has an IPv6 address, and its router and firewall let calls in.
+
+**A hole punch** is for when both routers block calls:
+
+1. **Agree on the moment.** The two sides can't talk yet, so they are introduced by a **relay**: one of the many public IPFS computers that lend a little of their connection for this. We don't run any. They prove that they know the code, then tell each other their addresses and when to call.
+2. **Both call at once.** Each router sees a call going out, and takes the other side's call for the answer.
+3. **The direct link is there,** and the detour through the relay is dropped.
+
+**Requests and answers never go through a relay.** Only the introduction does, and at times a machine's short status, such as its name and loaded models. That too is encrypted between the two machines: the relay sees their internet addresses, but can't read what they say. Such a relay usually passes on no more than 128 KiB or two minutes of traffic.
+
+If the hole punch fails, the two machines can't use each other's models, and the app says so. This mostly happens when both sides are behind strict routers, as in some companies and on some mobile networks. [Here is what can help](/llm-mesh/guides/troubleshooting/#we-dont-see-each-other).
+
+## What the link is made of
+
+The link is built with [libp2p](https://libp2p.io), the network library that IPFS uses too. It runs over one of two transports:
+
+| Transport | Runs over | Encrypted with |
+| --- | --- | --- |
+| **QUIC** | UDP | TLS 1.3, which is part of QUIC |
+| **TCP** | TCP | [Noise](https://noiseprotocol.org) |
+
+Both are encrypted from one machine to the other, and each side checks that it talks to the right machine.
+
+**It is not a VPN.** There is no WireGuard, no virtual network and no network adapter, so the app needs no administrator rights. Your friends' computers don't appear on your network, and yours doesn't appear on theirs: only LLM Mesh talks to LLM Mesh.

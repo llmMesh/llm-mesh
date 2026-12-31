@@ -38,7 +38,13 @@ export default defineConfig({
         },
         {
           label: 'Under the hood',
-          items: ['internals/how-it-works', 'internals/routing', 'internals/api', 'internals/building'],
+          items: [
+            'internals/how-it-works',
+            'internals/connections',
+            'internals/routing',
+            'internals/api',
+            'internals/building',
+          ],
         },
       ],
     }),

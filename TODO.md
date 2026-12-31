@@ -32,6 +32,11 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [ ] Never seen: the same after the *Update* button of 0.4.0.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
 
+## Documentation: how machines connect
+
+- [x] The page `internals/connections.mdx` with two drawings, the meeting and the links between apps. Seen built, light and
+      dark, from 320 to 1280 pixels wide.
+
 ## Scan of pull requests for secrets
 
 - [x] The workflow `secrets.yml` runs gitleaks on each commit of every pull request, documentation included.
