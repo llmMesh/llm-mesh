@@ -4,8 +4,6 @@ mod app_name;
 mod clock;
 mod config;
 mod core;
-#[allow(dead_code)] // parked, no milestone
-mod daemon;
 mod engines;
 mod file_lock;
 mod instance;
@@ -19,8 +17,6 @@ mod server;
 mod settings_folder;
 #[cfg(windows)]
 mod rights;
-#[allow(dead_code)] // parked, no milestone
-mod tunnel;
 #[cfg(feature = "window")]
 mod ui;
 mod update;

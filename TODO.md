@@ -573,5 +573,5 @@ Found in the M4 reviews and left. Each has the milestone that takes it.
   2026-12-26). What was left open for them went from this list with M9.
 - Stencil-ui / stencil-kit migration: staying on gpui (decided 2026-12-22).
 - Virtual LAN (wintun adapter, admin elevation): link carries LLM requests only
-  (decided 2026-12-22). `src/tunnel.rs` stays parked.
+  (decided 2026-12-22). The parked tunnel code and `boringtun` were removed on 2026-12-31.
 - Login / signup: no server, so no accounts.

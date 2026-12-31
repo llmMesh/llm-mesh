@@ -29,10 +29,8 @@ line for checks between machines and is never shipped.
 - The UI renders snapshots from the app core and sends it commands; no I/O or business
   logic in view code.
 - The app runs unprivileged: no network adapter, no driver, no elevation.
-- The tunnel is parked. Keep the `Tunnel` trait boundary and keep tunnel specifics in
-  `src/tunnel.rs`, but do not wire it into the request path. If a virtual-LAN mode is
-  revived: boringtun in-process, never shell out to `wg`/kernel module, elevate once in
-  the launcher.
+- No virtual LAN and no tunnel: libp2p already encrypts, authenticates the peers and gets
+  through NATs.
 
 ## Verify
 
