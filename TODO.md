@@ -27,8 +27,9 @@ Current work, in order. Milestone definitions and their "done when" checks live 
       notification for a folder that cannot be used; and the fallback, with its reason in Settings.
 - [ ] Never seen: the fallback on Windows, and an update that passes `--config-dir` on.
 - [x] The app with a window takes the settings of older versions over from the per-user folder by itself on its first
-      start, with `MOVED.txt` left in the old folder. Seen on Ubuntu 26.10 (2026-12-31), over the published 0.4.0 with
-      a network: with 0.4.0 still open, and with two starts at once. Not seen on Windows, nor after an update from within.
+      start, with `MOVED.txt` left in the old folder. Seen on Ubuntu 26.10 and Windows 10 (2026-12-31), over the published
+      0.4.0 with a network: with 0.4.0 still open, and with two starts at once.
+- [ ] Never seen: the same after the *Update* button of 0.4.0.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
 
 ## Done — UI remake design
@@ -100,6 +101,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [ ] seen on 2026-12-30 with the whole suite in parts on a busy PC, each fine when run alone; causes not looked for:
         `two_shared_networks_with_different_direct_addresses_end_with_one_link` (`shared.rs:370`: 31 s with one network), twice,
         alone 20 of 20; `a_friend_who_comes_through_the_relay_gets_one_after_the_proof` (`addresses.rs:372`), once, alone 5 of 5
+  - [ ] `both_dial_at_once_and_one_link_stays` (`memory.rs:367`) failed once on GitHub's Windows (2026-12-31): not verified
+        within 30 s. It passed when run again; cause not looked for
   - [ ] not looked at: a graphics card, a scaled screen, KDE, two real machines
 - [x] M2 Model downloads (catalog, progress, pause, resume, checksum). Done on Windows; what
       was checked and how is in PLAN.md.
@@ -182,6 +185,8 @@ Current work, in order. Milestone definitions and their "done when" checks live 
   - [x] 0.4.0 is published on 2026-12-30; all four downloads were checked. The published 0.3.0 server updated itself
         to it on Windows 10 and Linux, and the owner updated the app with a window to 0.4.0 with its *Update* button
         and it went well. The first update that starts from a published release is done.
+  - [x] 0.5.0 is published on 2026-12-31; all four downloads were checked. The published 0.4.0 server updated itself
+        to it on Windows 10 and Linux.
   - [ ] One update on Windows 11. Raise the version in `Cargo.toml` before the tag; the workflow refuses another one.
   - [x] The picture of Settings (`site/src/assets/settings.png`), taken again with *Look for new versions*, and once more without the
         switch for busy machines (2026-12-30).
