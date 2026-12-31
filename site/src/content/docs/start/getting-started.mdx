@@ -11,7 +11,7 @@ You need a 64-bit PC with Windows, or Linux (Ubuntu 22.04 or newer). To share a 
 
 <Steps>
 
-1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip for Windows or the `.tar.gz` for Linux. There is no installer, and it needs no administrator rights. Unpack each new download in place of the old one, or take its `config` folder along: the settings are kept there. You can also [build it yourself](/llm-mesh/internals/building/).
+1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip for Windows or the `.tar.gz` for Linux. There is no installer, and it needs no administrator rights. Unpack each new download in place of the old one, or take its `config` folder along: the settings are kept there. An older version kept its settings in the per-user folder; a new version takes them over by itself on its first start. You can also [build it yourself](/llm-mesh/internals/building/).
 
 2. **Open the program.** On Windows, open `llm_mesh.exe`; Windows may say that the publisher is unknown, because the program isn't signed. *More info*, then *Run anyway*, opens it. On Linux, run `./llm_mesh` in the unpacked folder. Run `./add-to-menu.sh` once to have it with its icon in the applications menu; run it again if the folder is moved, or `./add-to-menu.sh --remove` to take it out.
 

@@ -26,8 +26,9 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [x] Seen for real on Ubuntu 26.10, GNOME on Wayland, a release build (2026-12-30): the same, with `--config-dir` in `/etc`; the
       notification for a folder that cannot be used; and the fallback, with its reason in Settings.
 - [ ] Never seen: the fallback on Windows, and an update that passes `--config-dir` on.
-- [ ] The notes of the next release must say that the app starts anew after this update, without its networks: to keep
-      them, close the app and copy the content of the old folder into `config`.
+- [x] The app with a window takes the settings of older versions over from the per-user folder by itself on its first
+      start, with `MOVED.txt` left in the old folder. Seen on Ubuntu 26.10 (2026-12-31), over the published 0.4.0 with
+      a network: with 0.4.0 still open, and with two starts at once. Not seen on Windows, nor after an update from within.
 - [ ] The picture of Settings (`site/src/assets/settings.png`), taken again with the folder, without a personal path.
 
 ## Done — UI remake design

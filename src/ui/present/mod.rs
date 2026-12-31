@@ -294,7 +294,7 @@ pub const SETTINGS_FOLDER_WARNING: &str =
 /// Why the settings are in the per-user folder instead of beside the program.
 pub fn settings_fallback(reason: &str) -> String {
     format!(
-        "The folder beside the program can't be used, so the settings are in your user folder. {reason}"
+        "The settings are in your user folder, not beside the program. {reason}"
     )
 }
 

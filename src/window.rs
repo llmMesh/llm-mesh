@@ -48,7 +48,7 @@ pub fn run() {
     };
     if let Some(why) = &fallback {
         eprintln!(
-            "llm_mesh: cannot use the folder beside the program, using {}: {why}",
+            "llm_mesh: using the settings in {}, not beside the program: {why}",
             config_dir.display()
         );
     }
