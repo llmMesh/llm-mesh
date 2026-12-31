@@ -1,0 +1,104 @@
+---
+// How the machines of one network find each other. Two drawings of the same thing: the page shows the one
+// that fits its width.
+const says =
+  'Two computers hold the same network code. From it, both work out the same meeting place in the public IPFS network, and the same key. One leaves a sealed note with its addresses there. The other looks there and opens the note. Then the two connect, and each proves that it holds the code without sending it. An invitation is a shortcut: it holds the code and the address of the one who invites.';
+const wide = {
+  id: 'meet-wide', size: '0 0 720 486',
+  book: { x: 110, y: 8, w: 500 },
+  cards: [{ x: 10, w: 214, name: 'Your computer' }, { x: 496, w: 214, name: 'Ben’s computer' }], cardY: 282,
+  up: 150, down: 570,
+};
+const narrow = {
+  id: 'meet-narrow', size: '0 0 360 540',
+  book: { x: 2, y: 8, w: 356 },
+  cards: [{ x: 2, w: 172, name: 'You' }, { x: 186, w: 172, name: 'Ben' }], cardY: 262,
+  up: 34, down: 326,
+};
+---
+
+<figure class="diagram not-content">
+  {[wide, narrow].map((d) => {
+    const { book } = d;
+    const isWide = d === wide;
+    const bottom = d.cardY + 112;
+    const middle = isWide ? 360 : 180;
+    return (
+      <svg class={isWide ? 'wide' : 'narrow'} viewBox={d.size} role="img" aria-labelledby={d.id}>
+        <title id={d.id}>{says}</title>
+
+        <g class="box">
+          <rect x={book.x} y={book.y} width={book.w} height="150" rx="12" />
+          <text x={book.x + 20} y="37" class="name">Public IPFS network</text>
+          <text x={book.x + 20} y="58">an address book kept by many computers</text>
+        </g>
+        <rect class="slot" x={book.x + 20} y="74" width={book.w - 40} height="14" rx="4" />
+        <rect class="slot" x={book.x + 20} y="134" width={book.w - 40} height="14" rx="4" />
+        <rect class="slot ours" x={book.x + 20} y="94" width={book.w - 40} height="34" rx="7" />
+        <text x={book.x + 34} y="116" class="strong">your meeting place</text>
+        {[78, 42].map((from) => (
+          <g transform={`translate(${book.x + book.w - 20 - from} 101)`}>
+            <rect class="letter" width="28" height="20" rx="3" />
+            <path class="flap" d="M1 2l13 9 13-9" />
+            <circle class="seal" cx="14" cy="11" r="3.5" />
+          </g>
+        ))}
+
+        <path class="line" d={`M${d.up} ${d.cardY}V168`} />
+        <path class="head" d="M0 0l-5 10h10z" transform={`translate(${d.up} 160)`} />
+        <path class="line" d={`M${d.down} 158V${d.cardY - 8}`} />
+        <path class="head" d="M0 0l-5-10h10z" transform={`translate(${d.down} ${d.cardY - 2})`} />
+        <g class="step"><circle cx={d.up} cy="212" r="12" /><text x={d.up} y="216.5">1</text></g>
+        <text x={d.up + 22} y="208" class="strong">Leave a note</text>
+        <text x={d.up + 22} y="227">sealed, with</text>
+        <text x={d.up + 22} y="244">your addresses</text>
+        <g class="step"><circle cx={d.down} cy="212" r="12" /><text x={d.down} y="216.5">2</text></g>
+        <text x={d.down - 22} y="208" class="strong end">Look there</text>
+        <text x={d.down - 22} y="227" class="end">and open</text>
+        <text x={d.down - 22} y="244" class="end">the note</text>
+
+        {d.cards.map((card) => (
+          <g class="box">
+            <rect x={card.x} y={d.cardY} width={card.w} height="112" rx="12" />
+            <text x={card.x + 18} y={d.cardY + 30} class="name">{card.name}</text>
+            <text x={card.x + 18} y={d.cardY + 54} class="strong">the network’s code</text>
+            <path class="twig" d={`M${card.x + 23} ${d.cardY + 62}v29h9M${card.x + 23} ${d.cardY + 73}h9`} />
+            <text x={card.x + 38} y={d.cardY + 77}>where to meet</text>
+            <text x={card.x + 38} y={d.cardY + 96}>key to the notes</text>
+          </g>
+        ))}
+
+        {isWide ? (
+          <>
+            <path class="link" d="M236 338H484" />
+            <path class="head link-head" d="M0 0l11-6v12z" transform="translate(228 338)" />
+            <path class="head link-head" d="M0 0l-11-6v12z" transform="translate(492 338)" />
+            <g class="step"><circle cx="360" cy="338" r="12" /><text x="360" y="342.5">3</text></g>
+            <text x="360" y="314" class="strong mid">Connect</text>
+            <text x="360" y="370" class="mid">both prove that they hold</text>
+            <text x="360" y="387" class="mid">the code, without sending it</text>
+          </>
+        ) : (
+          <>
+            <path class="link" d={`M88 ${bottom + 12}V402Q88 412 98 412H262Q272 412 272 402V${bottom + 12}`} />
+            <path class="head link-head" d="M0 0l-6 11h12z" transform={`translate(88 ${bottom + 4})`} />
+            <path class="head link-head" d="M0 0l-6 11h12z" transform={`translate(272 ${bottom + 4})`} />
+            <g class="step"><circle cx="180" cy="412" r="12" /><text x="180" y="416.5">3</text></g>
+            <text x="180" y="444" class="strong mid">Connect</text>
+            <text x="180" y="463" class="mid">both prove that they hold</text>
+            <text x="180" y="480" class="mid">the code, without sending it</text>
+          </>
+        )}
+
+        <path class="line dashed" d={isWide
+          ? `M117 ${bottom}V444Q117 456 129 456H591Q603 456 603 444V${bottom + 8}`
+          : `M34 ${bottom}V502Q34 514 46 514H314Q326 514 326 502V${bottom + 8}`} />
+        <path class="head" d="M0 0l-5 10h10z" transform={`translate(${isWide ? 603 : 326} ${bottom + 2})`} />
+        <g class="pill">
+          <rect x={middle - 122} y={isWide ? 440 : 498} width="244" height="32" rx="16" />
+          <text x={middle} y={isWide ? 460.5 : 518.5} class="mid"><tspan class="strong">Invitation:</tspan> code + your address</text>
+        </g>
+      </svg>
+    );
+  })}
+</figure>
