@@ -11,7 +11,7 @@ You need a 64-bit PC with Windows, or Linux (Ubuntu 22.04 or newer). To share a 
 
 <Steps>
 
-1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip for Windows or the `.tar.gz` for Linux. There is no installer, and it needs no administrator rights. Unpack each new download in place of the old one, or take its `config` folder along: the settings are kept there. An older version kept its settings in the per-user folder; a new version takes them over by itself on its first start. You can also [build it yourself](/llm-mesh/internals/building/).
+1. **Download the app** from the [releases page](https://github.com/llmMesh/llm-mesh/releases/latest) and unpack the zip for Windows or the `.tar.gz` for Linux. There is no installer, and it needs no administrator rights. Unpack each new download in place of the old one, or take its `config` folder along: the settings are kept there. An older version kept its settings in the per-user folder; a new version takes them over by itself on its first start. You can also [build it yourself](/internals/building/).
 
 2. **Open the program.** On Windows, open `llm_mesh.exe`; Windows may say that the publisher is unknown, because the program isn't signed. *More info*, then *Run anyway*, opens it. On Linux, run `./llm_mesh` in the unpacked folder. Run `./add-to-menu.sh` once to have it with its icon in the applications menu; run it again if the folder is moved, or `./add-to-menu.sh --remove` to take it out.
 
@@ -45,6 +45,6 @@ Put the name of your own model in place of `qwen3.5-9b`. The Engines page shows 
 
 On Windows, the app looks for a newer version once a day; when there is one, a line at the top says so. Press *Update*, and the new version downloads and waits for the answers in progress to finish, then the app restarts, with your settings, networks and friends kept. Whoever has 0.1.0 replaces the program by hand once, because that version does not look for new ones. On Linux, download the new archive by hand as you did the first, and unpack it in place of the old one or take `config` along.
 
-On a Linux or Windows server there is a second program without a window: [On a server](/llm-mesh/guides/server/).
+On a Linux or Windows server there is a second program without a window: [On a server](/guides/server/).
 
-Next: [invite a friend](/llm-mesh/start/friends/), or [connect the tools you use](/llm-mesh/guides/clients/).
+Next: [invite a friend](/start/friends/), or [connect the tools you use](/guides/clients/).

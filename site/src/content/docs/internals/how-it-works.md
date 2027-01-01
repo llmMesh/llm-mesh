@@ -15,7 +15,7 @@ The window only shows what these parts report, and sends them your clicks. It is
 
 ## Finding and reaching each other
 
-The machines of a network find each other through the public IPFS network, prove that they know the network's code, and then talk directly, encrypted. [How machines connect](/llm-mesh/internals/connections/) shows it in two drawings.
+The machines of a network find each other through the public IPFS network, prove that they know the network's code, and then talk directly, encrypted. [How machines connect](/internals/connections/) shows it in two drawings.
 
 ## What travels
 

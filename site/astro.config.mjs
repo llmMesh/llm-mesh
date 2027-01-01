@@ -4,8 +4,7 @@ import starlight from '@astrojs/starlight';
 const repo = 'https://github.com/llmMesh/llm-mesh';
 
 export default defineConfig({
-  site: 'https://llmmesh.github.io',
-  base: '/llm-mesh',
+  site: 'https://llmmesh.app',
   integrations: [
     starlight({
       title: 'LLM Mesh',
