@@ -34,7 +34,7 @@ Errors have the shape that OpenAI's libraries expect:
 }
 ```
 
-[Troubleshooting](/llm-mesh/guides/troubleshooting/#errors-in-my-tools) lists the codes you are most likely to meet.
+[Troubleshooting](/guides/troubleshooting/#errors-in-my-tools) lists the codes you are most likely to meet.
 
 ## Requests that a friend's machine answers
 

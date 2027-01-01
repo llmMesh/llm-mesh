@@ -32,7 +32,7 @@ what was built; the audit table below is the baseline.
   a working title until the owner picks a name. In the code it lives in `src/app_name.rs`.
 - **Public repository (owner, 2026-12-28):** `llmMesh/llm-mesh` on GitHub, MIT. Since 2026-12-30 it is the only one:
   work goes through branches and pull requests there. The history before 0.2.0 is not in it, so commits that older
-  notes name may not be found. The documentation is `site/`, at https://llmmesh.github.io/llm-mesh/. A tag `v…`
+  notes name may not be found. The documentation is `site/`, at https://llmmesh.app/. A tag `v…`
   there builds a draft release.
 - **No installer (owner, 2026-12-26):** the app is handed out as a zip with the exe alone. Windows first.
 

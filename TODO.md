@@ -37,6 +37,13 @@ Current work, in order. Milestone definitions and their "done when" checks live 
 - [x] The page `internals/connections.mdx` with two drawings, the meeting and the links between apps. Seen built, light and
       dark, from 320 to 1280 pixels wide.
 
+## Documentation site on llmmesh.app
+
+- [x] The documentation site is built at the root and served at https://llmmesh.app by a Cloudflare Worker with static
+      assets (`site/cloudflare.config.ts`), deployed on each push to `main` by `.github/workflows/site.yml`.
+- [x] Seen for real (2027-01-02): the site and a page under it served over HTTPS at https://llmmesh.app, deployed by the
+      workflow from `main`.
+
 ## Scan of pull requests for secrets
 
 - [x] The workflow `secrets.yml` runs gitleaks on each commit of every pull request, documentation included.

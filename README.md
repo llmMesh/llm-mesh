@@ -12,9 +12,9 @@ You run Ollama, LM Studio or llama.cpp as usual. LLM Mesh joins your computer an
 - **Your computer first.** It answers your own requests whenever it has the model.
 - **Friends can't change what is loaded,** read your files or run tools on your machine.
 
-**[Documentation](https://llmmesh.github.io/llm-mesh/)** · [Getting started](https://llmmesh.github.io/llm-mesh/start/getting-started/) · [Releases](https://github.com/llmMesh/llm-mesh/releases)
+**[Documentation](https://llmmesh.app/)** · [Getting started](https://llmmesh.app/start/getting-started/) · [Releases](https://github.com/llmMesh/llm-mesh/releases)
 
-On a Linux or Windows server, `llm-mesh-server` runs the same networks, engines and endpoint without a window: [On a server](https://llmmesh.github.io/llm-mesh/guides/server/).
+On a Linux or Windows server, `llm-mesh-server` runs the same networks, engines and endpoint without a window: [On a server](https://llmmesh.app/guides/server/).
 
 ## Build
 
@@ -22,7 +22,7 @@ On a Linux or Windows server, `llm-mesh-server` runs the same networks, engines 
 cargo run --release -p llm_mesh
 ```
 
-Windows and Linux (Ubuntu 22.04 or newer) are supported. More in [Build it yourself](https://llmmesh.github.io/llm-mesh/internals/building/).
+Windows and Linux (Ubuntu 22.04 or newer) are supported. More in [Build it yourself](https://llmmesh.app/internals/building/).
 
 ## License
 
